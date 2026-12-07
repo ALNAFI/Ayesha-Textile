@@ -18,6 +18,7 @@ import {
 } from "@/lib/drive/folder-list";
 import { excelFolderSignature } from "@/lib/drive/signature";
 import { addTiming } from "@/lib/server-timing";
+import { ByteLru } from "@/lib/drive/byte-lru";
 
 export type DriveWorkspaceMeta = {
   id: string;
@@ -54,18 +55,13 @@ let memoryCache: CacheState | null = null;
 const parsedById = new Map<string, ParsedEntry>();
 /**
  * Raw workbook bytes by Drive file id, from sync or detail downloads, so a
- * customer page can reuse a file sync already fetched at the same modifiedTime.
- * shortcut: per-file size cap only, no total cap; add an LRU if the folder grows large.
+ * customer page and sync can share a download at the same modifiedTime.
+ * At most ~50 MB in total (2 MB per file); least recently used goes first.
  */
-const rawById = new Map<string, { modifiedTime: string; buffer: Buffer }>();
-const RAW_MAX_BYTES = 2 * 1024 * 1024;
+const rawById = new ByteLru(50 * 1024 * 1024, 2 * 1024 * 1024);
 
 function rememberRaw(id: string, modifiedTime: string | null, buffer: Buffer) {
-  if (!modifiedTime || buffer.byteLength > RAW_MAX_BYTES) {
-    rawById.delete(id);
-    return;
-  }
-  rawById.set(id, { modifiedTime, buffer });
+  rawById.set(id, modifiedTime, buffer);
 }
 let workspaceInflight: Promise<DriveWorkspace> | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -430,9 +426,7 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
     for (const id of parsedById.keys()) {
       if (!liveIds.has(id)) parsedById.delete(id);
     }
-    for (const id of rawById.keys()) {
-      if (!liveIds.has(id)) rawById.delete(id);
-    }
+    rawById.retain(liveIds);
 
     const parsedFiles: DriveExcelFile[] = [];
     const failedFiles: string[] = [];
@@ -454,11 +448,8 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
 
       try {
         // Reuse bytes a customer page already downloaded at this modifiedTime.
-        const raw = rawById.get(file.id);
-        let buffer: Buffer;
-        if (raw && modifiedTime && raw.modifiedTime === modifiedTime) {
-          buffer = raw.buffer;
-        } else {
+        let buffer = rawById.get(file.id, modifiedTime);
+        if (!buffer) {
           const downloadStarted = performance.now();
           buffer = await downloadDriveMedia(drive, file.id);
           downloadMs += performance.now() - downloadStarted;
@@ -612,10 +603,10 @@ export async function readDriveExcelBuffer(
   modifiedTime: string | null,
   forceDownload = false
 ): Promise<Buffer> {
-  const raw = rawById.get(fileId);
-  if (!forceDownload && raw && modifiedTime && raw.modifiedTime === modifiedTime) {
+  const reused = forceDownload ? undefined : rawById.get(fileId, modifiedTime);
+  if (reused) {
     addTiming("drive-download", 0, "reused");
-    return raw.buffer;
+    return reused;
   }
 
   const started = performance.now();
