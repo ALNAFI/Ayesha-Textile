@@ -145,12 +145,16 @@ async function withSyncLock<T>(run: () => Promise<T>): Promise<T> {
   return locks.request(SYNC_LOCK, () => run());
 }
 
-async function runSharedSync(force: boolean): Promise<SyncResult> {
+/** `knownSignature`: a signature the caller just fetched, so it is not fetched again. */
+async function runSharedSync(
+  force: boolean,
+  knownSignature: string | null = null
+): Promise<SyncResult> {
   if (!force && partialCoolingDown(await readLastPartialAt())) return "partial";
 
   const before = await Promise.all(CACHE_KEYS.map((key) => readRecord(key)));
   const startedIncomplete = isIncomplete(before);
-  const signature = await fetchSignature();
+  const signature = knownSignature ?? (await fetchSignature());
   if (!signature) return before.some(Boolean) ? "offline" : "error";
   if (!force && recordsMatch(signature, before)) {
     await writeLastPartialAt(null);
@@ -161,10 +165,10 @@ async function runSharedSync(force: boolean): Promise<SyncResult> {
     return await withSyncLock(async () => {
       if (!force && partialCoolingDown(await readLastPartialAt())) return "partial";
 
+      // Another tab may have synced while we waited for the lock. Its records
+      // carry the same signature, so no second signature request is needed.
       const again = await Promise.all(CACHE_KEYS.map((key) => readRecord(key)));
-      const signatureAgain = await fetchSignature();
-      if (!signatureAgain) return again.some(Boolean) ? "offline" : "error";
-      if (!force && recordsMatch(signatureAgain, again)) {
+      if (!force && recordsMatch(signature, again)) {
         await writeLastPartialAt(null);
         return "fresh";
       }
@@ -208,7 +212,7 @@ async function refreshIfNeeded(): Promise<SyncResult | "uptodate"> {
   const signature = await fetchSignature();
   if (!signature) return before.some(Boolean) ? "offline" : "error";
   if (!lastWasPartial && recordsMatch(signature, before)) return "uptodate";
-  return startSync(true);
+  return startSync(true, signature);
 }
 
 /** Settings full resync: hard-reset server caches, then always POST /api/sync. */
@@ -226,13 +230,16 @@ export async function fullResync(): Promise<{ resetOk: boolean; result: SyncResu
   return { resetOk, result: await startSync(true) };
 }
 
-function startSync(force: boolean): Promise<SyncResult> {
+function startSync(
+  force: boolean,
+  knownSignature: string | null = null
+): Promise<SyncResult> {
   if (syncInflight) {
     if (!force) return syncInflight;
     const current = syncInflight;
-    return current.then(() => startSync(true));
+    return current.then(() => startSync(true, knownSignature));
   }
-  const job = runSharedSync(force).finally(() => {
+  const job = runSharedSync(force, knownSignature).finally(() => {
     if (syncInflight === job) syncInflight = null;
   });
   syncInflight = job;
