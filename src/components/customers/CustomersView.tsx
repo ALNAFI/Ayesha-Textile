@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   LoaderCircle,
   RefreshCw,
@@ -36,10 +37,21 @@ const STATUS_FILTERS: Array<{
   { id: "settled", label: "Paid" },
 ];
 
+const STATUS_PARAM: Partial<Record<string, CustomerStatusFilter>> = {
+  due: "outstanding",
+  paid: "settled",
+  advance: "advance",
+};
+
 export function CustomersView() {
   const { data, status, refresh, refreshBusy } = useSyncedData<CustomerListSnapshot>("customers");
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>("all");
+  // ?status=due|paid|advance, e.g. from the dashboard Total due card.
+  const statusParam = useSearchParams().get("status")?.toLowerCase() ?? "";
+  const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>(
+    () => STATUS_PARAM[statusParam] ?? "all"
+  );
+
   const [sort, setSort] = useState<CustomerSort>("name-asc");
   const syncing = status === "syncing" || status === "loading";
   const { pruneMissing, ready } = useFavorites();

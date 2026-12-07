@@ -123,6 +123,7 @@ export function IssuesBox({ data, syncStatus }: IssuesBoxProps) {
       className={cn(
         "dash-section relative overflow-hidden rounded-[var(--radius-lg)] border border-amber-500/25 bg-amber-500/10 p-4 shadow-[var(--shadow-soft)] sm:p-5"
       )}
+      id="issues"
       aria-label="App issues"
     >
       <span

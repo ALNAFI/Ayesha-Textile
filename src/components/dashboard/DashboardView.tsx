@@ -17,11 +17,14 @@ import { useFavorites } from "@/hooks/use-favorites";
 import { useRecentOpens } from "@/hooks/use-recent-opens";
 import { useSyncedData } from "@/hooks/use-synced-data";
 import { formatRefreshTime } from "@/lib/dashboard/format";
+import type { CustomerListSnapshot } from "@/lib/customers/types";
 import type { DashboardSnapshot } from "@/lib/dashboard/types";
 import { cn } from "@/lib/utils";
 
 export function DashboardView() {
   const { data, status, refresh, refreshBusy } = useSyncedData<DashboardSnapshot>("dashboard");
+  // Same shared sync as the dashboard key; no extra request.
+  const { data: customers } = useSyncedData<CustomerListSnapshot>("customers");
   const syncing = status === "syncing" || status === "loading";
   const { favorites, ready: favoritesReady, pruneMissing: pruneFavorites } =
     useFavorites();
@@ -90,7 +93,12 @@ export function DashboardView() {
       </header>
 
       <div className="dash-section">
-        <StatCards stats={data.stats} available={data.available} />
+        <StatCards
+          stats={data.stats}
+          available={data.available}
+          statusCounts={customers?.statusCounts ?? null}
+          refreshedAtIso={data.refreshedAtIso}
+        />
       </div>
 
       <div className="dash-section grid w-full min-w-0 max-w-full grid-cols-1 gap-4 lg:grid-cols-3">
