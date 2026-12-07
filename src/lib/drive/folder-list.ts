@@ -1,4 +1,5 @@
 import "server-only";
+import { addTiming } from "@/lib/server-timing";
 
 type DriveFile = {
   id?: string | null;
@@ -71,6 +72,7 @@ export async function listAllFolderFiles(
   assertDriveFolderId(folderId);
   const files: DriveFile[] = [];
   let pageToken: string | undefined;
+  const started = performance.now();
 
   do {
     const pageTokenForRequest = pageToken;
@@ -91,6 +93,7 @@ export async function listAllFolderFiles(
     pageToken = response.data.nextPageToken || undefined;
   } while (pageToken);
 
+  addTiming("drive-list", performance.now() - started, `${files.length} items`);
   return files;
 }
 
@@ -106,6 +109,7 @@ export async function listFolderShared(
 ): Promise<DriveFile[]> {
   const now = Date.now();
   if (!forceRefresh && listedCache && now - listedCache.at < LIST_TTL_MS) {
+    addTiming("drive-list", 0, "cached");
     return listedCache.files;
   }
   if (listInflight) return listInflight;

@@ -11,6 +11,7 @@ import {
   isDriveConfigured,
 } from "@/lib/drive/service";
 import { extractWorkbookPreview, parseExcelBuffer } from "@/lib/excel/parser";
+import { addTiming } from "@/lib/server-timing";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const OUTDATED_MS = 90 * 24 * 60 * 60 * 1000;
@@ -78,10 +79,12 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
 
   const cached = detailCache.get(fileId);
   if (!forceRefresh && cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+    addTiming("detail", 0, "cached");
     return cached.snapshot;
   }
 
   let downloaded: Awaited<ReturnType<typeof downloadDriveExcelInFolder>>;
+  const downloadStarted = performance.now();
   try {
     downloaded = await downloadDriveExcelInFolder(fileId);
   } catch (error) {
@@ -89,6 +92,8 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
       error instanceof Error ? error.message : "The customer workbook could not be read.";
     return emptySnapshot(fileId, "error", message);
   }
+
+  addTiming("drive-download", performance.now() - downloadStarted, "meta + media");
 
   if (!downloaded) {
     return emptySnapshot(
@@ -116,6 +121,7 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
 
   let parsed;
   let sheets: CustomerDetailSnapshot["sheets"] = [];
+  const parseStarted = performance.now();
   try {
     parsed = parseExcelBuffer(
       downloaded.buffer,
@@ -125,6 +131,7 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
       fileSize
     );
     sheets = extractWorkbookPreview(downloaded.buffer);
+    addTiming("parse", performance.now() - parseStarted, "ledger + preview");
   } catch (error) {
     const message =
       error instanceof Error

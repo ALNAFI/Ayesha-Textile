@@ -16,6 +16,7 @@ import {
   withDriveRetry,
 } from "@/lib/drive/folder-list";
 import { excelFolderSignature } from "@/lib/drive/signature";
+import { addTiming } from "@/lib/server-timing";
 
 export interface DriveConfigStatus {
   isConfigured: boolean;
@@ -243,6 +244,7 @@ function rememberWorkspace(workspace: DriveWorkspace, cachedAt: number): DriveWo
 export async function loadDriveWorkspace(forceRefresh = false): Promise<DriveWorkspace> {
   const now = Date.now();
   if (!forceRefresh && memoryCache && now - memoryCache.cachedAt < CACHE_TTL_MS) {
+    addTiming("workspace", 0, "cached");
     return memoryCache;
   }
   if (workspaceInflight) return workspaceInflight;
@@ -317,11 +319,13 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
     );
 
     try {
+      const folderStarted = performance.now();
       const folderRes = await drive.files.get({
         fileId: folderId,
         fields: "id, name, mimeType",
         supportsAllDrives: true,
       });
+      addTiming("drive-folder", performance.now() - folderStarted);
       console.log(
         `[DriveService] Confirmed folder access: "${folderRes.data.name}" (${folderRes.data.id})`
       );
@@ -451,6 +455,9 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
       console.log(`[drive] failed files: ${failedFiles.join(", ")}`);
     }
 
+    addTiming("drive-download", downloadMs, `sum of ${downloaded} files, ${reused} reused`);
+    addTiming("download-wall", performance.now() - fetchStarted);
+    addTiming("parse", parseMs);
     console.log(`[drive] files downloaded=${downloaded} reused=${reused}`);
     console.log(`[drive] download total ${Math.round(downloadMs)}ms`);
     console.log(`[drive] parse total ${Math.round(parseMs)}ms`);
