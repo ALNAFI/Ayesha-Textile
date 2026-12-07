@@ -1,4 +1,4 @@
-export { classifyByFilename, isExcelFileName } from "@/lib/dashboard/classify";
+export { classifyFile, isExcelFileName } from "@/lib/dashboard/classify";
 export { formatBDT, formatRefreshTime } from "@/lib/dashboard/format";
 export type {
   DashboardAvailability,

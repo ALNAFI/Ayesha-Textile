@@ -1,6 +1,6 @@
 import "server-only";
 
-import { classifyByFilename } from "@/lib/dashboard/classify";
+import { classifyFile } from "@/lib/dashboard/classify";
 import { formatBDT } from "@/lib/dashboard/format";
 import { balanceFromParsed, statusLabel } from "@/lib/customers/status";
 import {
@@ -52,9 +52,9 @@ export async function getFavoriteCatalog(): Promise<{
   const items: FavoriteCatalogItem[] = [];
 
   for (const meta of loaded.items) {
-    const classification = classifyByFilename(meta.name);
-    if (classification.kind !== "customer") continue;
     const ledger = byId.get(meta.id);
+    const classification = classifyFile(meta.name, ledger);
+    if (classification.kind !== "customer") continue;
     const { balance, available } = balanceFromParsed(ledger);
     items.push({
       id: meta.id,

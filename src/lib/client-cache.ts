@@ -1,6 +1,7 @@
 import { get, set, del, clear, createStore } from "idb-keyval";
 
-export const CACHE_VERSION = 1;
+// 2: customer detection moved from file name to ledger headers (Claude Dev 6).
+export const CACHE_VERSION = 2;
 
 const store = createStore("ayesha-cache", "kv");
 const LS_PREFIX = "ayesha-cache:";

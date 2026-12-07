@@ -1,6 +1,6 @@
 import "server-only";
 
-import { classifyByFilename } from "@/lib/dashboard/classify";
+import { classifyFile } from "@/lib/dashboard/classify";
 import {
   balanceFromParsed,
   statusFromBalance,
@@ -55,10 +55,11 @@ export function buildCustomersSnapshot(loaded: DriveWorkspace): CustomerListSnap
   const statusCounts = emptyCounts();
 
   for (const meta of loaded.items) {
-    const classification = classifyByFilename(meta.name);
+    const parsed = parsedMap.get(meta.id);
+    const classification = classifyFile(meta.name, parsed);
     if (classification.kind !== "customer") continue;
 
-    const { balance, available } = balanceFromParsed(parsedMap.get(meta.id));
+    const { balance, available } = balanceFromParsed(parsed);
     const status = statusFromBalance(balance, available);
 
     items.push({

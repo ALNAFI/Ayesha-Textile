@@ -1,8 +1,8 @@
 import "server-only";
 
-import { classifyByFilename } from "@/lib/dashboard/classify";
+import { classifyFile } from "@/lib/dashboard/classify";
 import type { FileListItem, FileListSnapshot } from "@/lib/files/types";
-import { isDriveConfigured } from "@/lib/drive/service";
+import { getParsedDriveFileMap, isDriveConfigured } from "@/lib/drive/service";
 import { listDriveExcelMetadata } from "@/lib/drive/list";
 
 const OUTDATED_MS = 90 * 24 * 60 * 60 * 1000;
@@ -47,8 +47,11 @@ export async function getFilesListSnapshot(
   }
 
   const now = Date.now();
+  // shortcut: uses workbooks this server instance already parsed (dashboard sync); an unparsed
+  // file falls back to the name rule. Load the workspace here if the Files page must never differ.
+  const parsedById = getParsedDriveFileMap();
   const items: FileListItem[] = meta.items.map((file) => {
-    const classification = classifyByFilename(file.name);
+    const classification = classifyFile(file.name, parsedById.get(file.id));
 
     if (classification.kind === "customer") {
       return {

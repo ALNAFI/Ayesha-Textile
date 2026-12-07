@@ -34,6 +34,8 @@ type IssuesBoxProps = {
 const INCOMPLETE_BALANCE_ISSUE =
   "No valid parsed balance. The ledger may be missing expected columns, or the stated closing balance does not match the calculated one. It is left out of Total Due.";
 
+const NO_HEADERS_ISSUE = "Looks like a customer file but no ledger headers found";
+
 function buildIssues(
   data: DashboardSnapshot,
   syncStatus: SyncStatus
@@ -72,6 +74,25 @@ function buildIssues(
       title: "Some files could not be updated",
       detail:
         "At least one Excel file failed during the last sync. Totals may be incomplete until the next successful refresh.",
+    });
+  }
+
+  const lookalikes = data.available
+    ? data.searchItems.filter((item) => item.kind === "other" && item.noLedgerHeaders)
+    : [];
+  if (lookalikes.length > 0) {
+    issues.push({
+      id: "no-ledger-headers",
+      title: `${lookalikes.length} file${lookalikes.length === 1 ? "" : "s"} named like a customer, shown as Other`,
+      detail:
+        "Looks like a customer file but no ledger headers found (Date, Description, Debit, Credit, Balance). It is not counted in Total Due.",
+      files: lookalikes.map((item) => ({
+        id: item.id,
+        title: item.fileName,
+        subtitle: "Other Excel file",
+        href: item.href,
+        issue: NO_HEADERS_ISSUE,
+      })),
     });
   }
 

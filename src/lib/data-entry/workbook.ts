@@ -11,7 +11,7 @@
 
 import "server-only";
 import ExcelJS from "exceljs";
-import { detectLedgerHeaders } from "@/lib/excel/parser";
+import { findLedgerHeaderRow } from "@/lib/excel/ledger-detect";
 import type {
   EntryField,
   EntryTail,
@@ -29,7 +29,6 @@ export class EntryInputError extends Error {
 
 const TAIL_ROWS = 5;
 const MAX_COLS = 40;
-const MAX_HEADER_SCAN = 12;
 const SUBTOTAL_RE = /^(total|sub\s*total|subtotal|grand\s*total|মোট)$/i;
 
 type LedgerCols = {
@@ -158,18 +157,17 @@ async function locate(buffer: Buffer): Promise<Located> {
   // 1) Customer ledger sheet.
   for (const ws of wb.worksheets) {
     const colCount = Math.min(Math.max(ws.columnCount, 1), MAX_COLS);
-    const scan = Math.min(ws.rowCount, MAX_HEADER_SCAN);
-    for (let r = 1; r <= scan; r++) {
-      const match = detectLedgerHeaders(rowTexts(ws, r, colCount));
-      if (!match.isMatch) continue;
+    const found = findLedgerHeaderRow(ws.rowCount, (r) => rowTexts(ws, r, colCount), 1);
+    if (found) {
+      const r = found.row;
 
       const cols: LedgerCols = {
-        date: match.colMap.date + 1,
-        description: match.colMap.description + 1,
-        fileNo: match.colMap.fileNo === -1 ? 0 : match.colMap.fileNo + 1,
-        debit: match.colMap.debit + 1,
-        credit: match.colMap.credit + 1,
-        balance: match.colMap.balance + 1,
+        date: found.colMap.date + 1,
+        description: found.colMap.description + 1,
+        fileNo: found.colMap.fileNo === -1 ? 0 : found.colMap.fileNo + 1,
+        debit: found.colMap.debit + 1,
+        credit: found.colMap.credit + 1,
+        balance: found.colMap.balance + 1,
       };
 
       let lastRow = r;

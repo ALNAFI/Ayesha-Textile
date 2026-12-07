@@ -13,6 +13,10 @@ import {
   formatDate,
 } from "./ledger";
 import type { PreviewSheet } from "@/lib/excel/preview-types";
+import { findLedgerHeaderRow } from "@/lib/excel/ledger-detect";
+import { splitCustomerFileName } from "@/lib/dashboard/classify";
+
+export { detectLedgerHeaders } from "@/lib/excel/ledger-detect";
 
 export interface ParseResult {
   isDueFile: boolean;
@@ -21,176 +25,20 @@ export interface ParseResult {
   error?: string;
 }
 
-function normalizeHeader(str: unknown): string {
-  if (typeof str !== "string") return "";
-  return str.toLowerCase().trim().replace(/[\s_\\/-]+/g, " ");
-}
-
-/**
- * Checks if a row appears to be a Customer Due Ledger header row:
- * Must contain Date, Description, File No, Debit, Credit, Balance (or standard variations/spelling).
- * Handles Bengali clothing shop accounting spellings: "Discriptio", "Cradit", "Dabit", "File\No".
- */
-export function detectLedgerHeaders(headers: string[]): {
-  isMatch: boolean;
-  colMap: {
-    date: number;
-    description: number;
-    fileNo: number;
-    debit: number;
-    credit: number;
-    balance: number;
-  };
-} {
-  const norm = headers.map(normalizeHeader);
-
-  let dateIdx = -1;
-  let descIdx = -1;
-  let fileNoIdx = -1;
-  let debitIdx = -1;
-  let creditIdx = -1;
-  let balanceIdx = -1;
-
-  norm.forEach((h, idx) => {
-    if (h.includes("date") || h.includes("তারিখ") || h === "dt") {
-      dateIdx = idx;
-    } else if (
-      h.includes("desc") ||
-      h.includes("discrip") ||
-      h.includes("particular") ||
-      h.includes("item") ||
-      h.includes("বিবরণ")
-    ) {
-      descIdx = idx;
-    } else if (
-      h.includes("file") ||
-      h.includes("voucher") ||
-      h.includes("challan") ||
-      h.includes("ref") ||
-      h.includes("নং") ||
-      h.includes("no")
-    ) {
-      fileNoIdx = idx;
-    } else if (
-      h.includes("debit") ||
-      h.includes("dabit") ||
-      h.includes("payment") ||
-      h.includes("paid") ||
-      h.includes("জমা")
-    ) {
-      debitIdx = idx;
-    } else if (
-      h.includes("credit") ||
-      h.includes("cradit") ||
-      h.includes("kredit") ||
-      h.includes("due") ||
-      h.includes("bill") ||
-      h.includes("invoice") ||
-      h.includes("বাকি")
-    ) {
-      creditIdx = idx;
-    } else if (
-      h.includes("balance") ||
-      h.includes("outstanding") ||
-      h.includes("জের") ||
-      h === "bal"
-    ) {
-      balanceIdx = idx;
-    }
-  });
-
-  // A valid Due Ledger MUST have Date, Description, Debit, Credit, and Balance columns
-  const isMatch =
-    dateIdx !== -1 &&
-    descIdx !== -1 &&
-    debitIdx !== -1 &&
-    creditIdx !== -1 &&
-    balanceIdx !== -1;
-
-  return {
-    isMatch,
-    colMap: {
-      date: dateIdx,
-      description: descIdx,
-      fileNo: fileNoIdx,
-      debit: debitIdx,
-      credit: creditIdx,
-      balance: balanceIdx,
-    },
-  };
-}
-
-/**
- * Extracts customer name, location, and file number from filename:
- * e.g. "Kazi bosraloy - Issorganj.xlsx" -> "Kazi Bosraloy", "Issorganj"
- * e.g. "Sosta Basralay - Adabor.xlsx" -> "Sosta Basralay", "Adabor"
- */
+/** Name and location come from the shared file-name split (lib/dashboard/classify). */
 export function parseCustomerMetadataFromFilename(fileName: string): {
   customerName: string;
   shopName: string;
   location: string;
   fileNo: string;
 } {
-  const base = fileName.replace(/\.(xlsx|xls)$/i, "").trim();
-  const fileNo = `AT-LDG-${Math.abs(hashString(fileName) % 900 + 100)}`;
-
-  if (base.includes("-")) {
-    const parts = base
-      .split("-")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    if (parts.length >= 2) {
-      const customerName = capitalizeWords(parts[0]);
-      const location = capitalizeWords(parts.slice(1).join(", "));
-      return {
-        customerName,
-        shopName: `${customerName} & Bastra Bitan`,
-        location,
-        fileNo,
-      };
-    }
-  }
-
-  if (base.includes("(") && base.includes(")")) {
-    const match = base.match(/^([^(]+)\(([^)]+)\)/);
-    if (match) {
-      const customerName = capitalizeWords(match[1].trim());
-      const location = capitalizeWords(match[2].trim());
-      return {
-        customerName: customerName || "Ayesha Customer",
-        shopName: `${customerName} & Bastra Bitan`,
-        location: location || "Dhaka",
-        fileNo,
-      };
-    }
-  }
-
-  const parts = base.split(/[-_]+/).filter(Boolean);
-  let customerName = capitalizeWords(base);
-  let location = "Dhaka";
-
-  if (parts.length >= 2) {
-    const words = parts.filter(
-      (p) => !/^(ledger|sheet|file|acc|account|\d+)$/i.test(p)
-    );
-    if (words.length >= 2) {
-      customerName = capitalizeWords(words.slice(0, words.length - 1).join(" "));
-      location = capitalizeWords(words[words.length - 1]);
-    } else if (words.length === 1) {
-      customerName = capitalizeWords(words[0]);
-    }
-  }
-
+  const { customerName, location } = splitCustomerFileName(fileName);
   return {
-    customerName: customerName || "Ayesha Customer",
+    customerName,
     shopName: `${customerName} & Bastra Bitan`,
     location,
-    fileNo,
+    fileNo: `AT-LDG-${Math.abs(hashString(fileName) % 900 + 100)}`,
   };
-}
-
-function capitalizeWords(str: string): string {
-  return str.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function hashString(str: string): number {
@@ -236,32 +84,14 @@ export function parseExcelBuffer(
 
       if (!sheetData || sheetData.length === 0) continue;
 
-      let headerRowIdx = -1;
-      let detectedMatch = {
-        isMatch: false,
-        colMap: {
-          date: -1,
-          description: -1,
-          fileNo: -1,
-          debit: -1,
-          credit: -1,
-          balance: -1,
-        },
-      };
+      const found = findLedgerHeaderRow(sheetData.length, (r) =>
+        (sheetData[r] || []).map((c) => String(c || ""))
+      );
 
-      for (let r = 0; r < Math.min(sheetData.length, 8); r++) {
-        const rowStrings = (sheetData[r] || []).map((c) => String(c || ""));
-        const match = detectLedgerHeaders(rowStrings);
-        if (match.isMatch) {
-          headerRowIdx = r;
-          detectedMatch = match;
-          break;
-        }
-      }
-
-      if (detectedMatch.isMatch && headerRowIdx !== -1) {
+      if (found) {
+        const headerRowIdx = found.row;
         const meta = parseCustomerMetadataFromFilename(fileName);
-        const { colMap } = detectedMatch;
+        const { colMap } = found;
         const rawEntries: Omit<LedgerEntry, "balance">[] = [];
         let initialBalance = 0;
         let runningCheck = 0;

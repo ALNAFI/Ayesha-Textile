@@ -1,9 +1,9 @@
 import "server-only";
 import { cache } from "react";
 
-import { classifyByFilename } from "@/lib/dashboard/classify";
+import { classifyFile } from "@/lib/dashboard/classify";
 import type { PreviewSheet } from "@/lib/excel/preview-types";
-import { extractWorkbookPreview } from "@/lib/excel/parser";
+import { extractWorkbookPreview, parseExcelBuffer } from "@/lib/excel/parser";
 import type { FilePreviewSnapshot } from "@/lib/files/preview-types";
 import {
   downloadDriveExcelInFolder,
@@ -93,7 +93,13 @@ async function loadFilePreview(
     );
   }
 
-  const classification = classifyByFilename(downloaded.name);
+  let isDueFile = false;
+  try {
+    isDueFile = parseExcelBuffer(downloaded.buffer, downloaded.name, fileId, "", "").isDueFile;
+  } catch {
+    // Unreadable workbooks are handled by the preview step below.
+  }
+  const classification = classifyFile(downloaded.name, { isDueFile });
   const extension = downloaded.name.toLowerCase().endsWith(".xls")
     ? "XLS"
     : "XLSX";

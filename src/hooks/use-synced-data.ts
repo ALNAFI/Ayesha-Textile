@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CACHE_VERSION,
   cacheGet,
   cachePeek,
   cacheSet,
@@ -27,7 +28,6 @@ export type SyncStatus =
   | "server"
   | "error";
 
-const CACHE_VERSION = 1;
 const SYNC_LOCK = "ayesha-sync";
 const SYNC_CHANNEL = "ayesha-sync";
 const PARTIAL_AT_KEY = "last-partial-at";

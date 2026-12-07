@@ -1,6 +1,6 @@
 import "server-only";
 
-import { classifyByFilename } from "@/lib/dashboard/classify";
+import { classifyFile } from "@/lib/dashboard/classify";
 import type {
   DashboardFileItem,
   DashboardSnapshot,
@@ -72,11 +72,11 @@ export function buildDashboardSnapshot(loaded: DriveWorkspace): DashboardSnapsho
   let otherFiles = 0;
 
   for (const meta of loaded.items) {
-    const classification = classifyByFilename(meta.name);
+    const parsed = parsedMap.get(meta.id);
+    const classification = classifyFile(meta.name, parsed);
 
     if (classification.kind === "customer") {
       totalCustomers += 1;
-      const parsed = parsedMap.get(meta.id);
       const ledger =
         parsed && parsed.isDueFile ? (parsed as CustomerLedger) : undefined;
       const { value, available } = outstandingFromParsed(ledger);
@@ -110,6 +110,7 @@ export function buildDashboardSnapshot(loaded: DriveWorkspace): DashboardSnapsho
         href: fileHref(meta.id),
         outstandingBalance: null,
         balanceAvailable: false,
+        noLedgerHeaders: classification.noLedgerHeaders,
       });
     }
   }

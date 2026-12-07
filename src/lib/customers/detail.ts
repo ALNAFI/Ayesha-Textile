@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 
-import { classifyByFilename } from "@/lib/dashboard/classify";
+import { splitCustomerFileName } from "@/lib/dashboard/classify";
 import type { CustomerDetailSnapshot } from "@/lib/customers/detail-types";
 import { statusFromBalance } from "@/lib/customers/status";
 import {
@@ -102,14 +102,8 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
     return cached.snapshot;
   }
 
-  const classification = classifyByFilename(meta.name);
-  if (classification.kind !== "customer") {
-    return emptySnapshot(
-      fileId,
-      "missing",
-      "This workbook is not a customer file. Customer files use the filename pattern Name - Location."
-    );
-  }
+  // Name and location only; whether this is a customer ledger is decided after parsing.
+  const classification = splitCustomerFileName(meta.name);
 
   let downloaded: typeof meta & { buffer: Buffer };
   try {
@@ -156,6 +150,14 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
       outdated: modifiedAt > 0 && Date.now() - modifiedAt > OUTDATED_MS,
       refreshedAtIso,
     };
+  }
+
+  if (!parsed.isDueFile) {
+    return emptySnapshot(
+      fileId,
+      "missing",
+      "This workbook is not a customer ledger: no Date, Description, Debit, Credit and Balance header row was found."
+    );
   }
 
   const ledger = parsed.customerLedger;

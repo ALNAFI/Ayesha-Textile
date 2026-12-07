@@ -14,6 +14,8 @@ export type DashboardFileItem = {
   /** Present for customer files when a valid non-negative outstanding was computed. */
   outstandingBalance?: number | null;
   balanceAvailable: boolean;
+  /** Other file whose name looks like "Name - Location" but has no ledger headers. */
+  noLedgerHeaders?: boolean;
 };
 
 export type DashboardStats = {
