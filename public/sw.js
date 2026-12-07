@@ -10,11 +10,11 @@
  * ayesha-pages-<version> (PAGES_CACHE)
  *   Document navigations, network-first. An OK response that was not
  *   redirected is stored under its URL.
- *   Request failed (no network): the saved copy of the SAME URL, else the
- *   offline page. Never a different page.
- *   No answer after NAV_TIMEOUT_MS (server slow, network works): the
- *   "server is slow" page. The request keeps running and is still saved.
- *   Nothing is retried, so a slow page is never rendered twice.
+ *   Request failed, or no answer after NAV_TIMEOUT_MS: the saved copy of the
+ *   SAME URL with a small "saved copy" banner, else an error page. Never a
+ *   different page. A hung or failed request cannot tell a bad connection from
+ *   a slow server, so the page does not claim either. The slow request keeps
+ *   running and is still saved. Nothing is retried, so a page never renders twice.
  *   Redirects, 401/403/500, and /login are never stored.
  *
  * On a new version, old caches are deleted and every open app window is
@@ -177,12 +177,13 @@ async function navigate(event, request) {
 
   try {
     const response = await Promise.race([network, timeout]);
-    return response || slowPage();
+    return response || (await savedCopy(request)) || unreachablePage();
   } catch {
-    // The request itself failed: there is no network.
-    const cache = await caches.open(PAGES_CACHE);
-    const saved = await cache.match(request);
-    return saved || offlinePage();
+    // The request failed: no network, or the app's host could not be reached.
+    return (
+      (await savedCopy(request)) ||
+      (self.navigator.onLine === false ? offlinePage() : unreachablePage())
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -229,10 +230,35 @@ function offlinePage() {
   );
 }
 
-function slowPage() {
+function unreachablePage() {
   return messagePage(
-    "The server is slow",
-    "Your internet works, but the server or Google Drive is taking too long to answer. Please try again in a moment.",
+    "Can't reach the app right now",
+    "This may be your internet or the server. Try again in a moment, or switch between Wi-Fi and mobile data.",
     504
   );
+}
+
+const SAVED_BANNER =
+  '<div role="status" style="position:fixed;left:50%;bottom:calc(1rem + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;max-width:calc(100vw - 2rem);padding:0.5rem 0.75rem;border-radius:0.5rem;background:#1f2937;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgb(0 0 0/0.2);display:flex;gap:0.75rem;align-items:center">' +
+  "<span>Saved copy: the app could not be reached just now.</span>" +
+  '<button type="button" onclick="location.reload()" style="font:inherit;color:inherit;background:none;border:1px solid rgb(255 255 255/0.4);border-radius:0.375rem;padding:0.2rem 0.6rem">Try again</button></div>';
+
+/** The saved copy of this exact URL, with a small banner; null if none. */
+async function savedCopy(request) {
+  try {
+    const cache = await caches.open(PAGES_CACHE);
+    const saved = await cache.match(request);
+    if (!saved) return null;
+    const html = await saved.text();
+    // Last child of <body>: React 19 skips unexpected nodes there when hydrating.
+    const end = html.lastIndexOf("</body>");
+    const withBanner =
+      end === -1 ? html + SAVED_BANNER : html.slice(0, end) + SAVED_BANNER + html.slice(end);
+    const headers = new Headers(saved.headers);
+    headers.delete("Content-Length");
+    headers.set("Cache-Control", "no-store");
+    return new Response(withBanner, { status: 200, headers });
+  } catch {
+    return null;
+  }
 }
