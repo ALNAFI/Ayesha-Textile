@@ -7,7 +7,7 @@
 
 import "server-only";
 import { Readable } from "node:stream";
-import { google } from "googleapis";
+import { google, type drive_v3 } from "googleapis";
 import {
   DRIVE_REQUEST_TIMEOUT_MS,
   withDriveRetry,
@@ -26,7 +26,11 @@ export class DriveWriteError extends Error {
   }
 }
 
-function createDriveWriteClient() {
+/** One client per server instance, so its Google access token is reused between requests. */
+let writeClient: drive_v3.Drive | null = null;
+
+function createDriveWriteClient(): drive_v3.Drive {
+  if (writeClient) return writeClient;
   const { clientEmail, privateKey, keyValidation } =
     getServiceAccountCredentials();
   if (!clientEmail) {
@@ -40,7 +44,8 @@ function createDriveWriteClient() {
     key: privateKey,
     scopes: ["https://www.googleapis.com/auth/drive"],
   });
-  return google.drive({ version: "v3", auth });
+  writeClient = google.drive({ version: "v3", auth });
+  return writeClient;
 }
 
 export type WritableDriveFile = {

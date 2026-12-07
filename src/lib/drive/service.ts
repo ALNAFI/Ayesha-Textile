@@ -4,7 +4,7 @@
  */
 
 import "server-only";
-import { google } from "googleapis";
+import { google, type drive_v3 } from "googleapis";
 import type { DriveExcelFile } from "@/lib/excel/ledger";
 import { parseExcelBuffer } from "@/lib/excel/parser";
 import { isExcelDriveItem } from "@/lib/drive/excel-files";
@@ -190,7 +190,11 @@ export function isDriveConfigured(): boolean {
   );
 }
 
-export function createDriveClientFromEnv() {
+/** One client per server instance, so its Google access token is reused between requests. */
+let readClient: drive_v3.Drive | null = null;
+
+export function createDriveClientFromEnv(): drive_v3.Drive {
+  if (readClient) return readClient;
   const { clientEmail, privateKey, keyValidation } = getServiceAccountCredentials();
   if (!clientEmail) {
     throw new Error(
@@ -207,7 +211,8 @@ export function createDriveClientFromEnv() {
     scopes: ["https://www.googleapis.com/auth/drive.readonly"],
   });
 
-  return google.drive({ version: "v3", auth });
+  readClient = google.drive({ version: "v3", auth });
+  return readClient;
 }
 
 function createDriveClient() {
