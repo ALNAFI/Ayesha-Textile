@@ -73,7 +73,7 @@ export function PwaClient() {
       role="status"
       className="border-b border-border bg-surface px-4 py-2 text-center text-sm text-muted"
     >
-      No connection. Showing saved data when available.
+      You are offline. Showing saved data where available.
     </p>
   );
 }

@@ -23,27 +23,12 @@ export type DriveExcelMeta = {
   size: string;
 };
 
-type MetaCache = {
-  items: DriveExcelMeta[];
-  cachedAt: number;
-  syncedAtStr: string;
-  syncedAtIso: string;
-  error?: string | null;
-};
-
-let metaCache: MetaCache | null = null;
-
-export function invalidateDriveMetaCache() {
-  metaCache = null;
-}
-
 export async function listDriveExcelMetadata(forceRefresh = false): Promise<{
   items: DriveExcelMeta[];
   syncedAt: string;
   syncedAtIso: string;
   error?: string | null;
 }> {
-  const now = Date.now();
   const syncedAtIso = new Date().toISOString();
   const syncedAt = new Date(syncedAtIso).toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -53,26 +38,12 @@ export async function listDriveExcelMetadata(forceRefresh = false): Promise<{
   if (!isDriveConfigured()) {
     const errorMsg =
       "Google Drive is not configured. Add service account credentials to enable live data.";
-    metaCache = {
-      items: [],
-      cachedAt: now,
-      syncedAtStr: syncedAt,
-      syncedAtIso,
-      error: errorMsg,
-    };
     return { items: [], syncedAt, syncedAtIso, error: errorMsg };
   }
 
   const { folderId } = getServiceAccountCredentials();
   if (!folderId) {
     const errorMsg = "GOOGLE_DRIVE_FOLDER_ID environment variable is missing.";
-    metaCache = {
-      items: [],
-      cachedAt: now,
-      syncedAtStr: syncedAt,
-      syncedAtIso,
-      error: errorMsg,
-    };
     return { items: [], syncedAt, syncedAtIso, error: errorMsg };
   }
 
@@ -100,25 +71,10 @@ export async function listDriveExcelMetadata(forceRefresh = false): Promise<{
       `[DriveList] Listed ${items.length} Excel files in folder ${maskString(folderId, 4, 4)}.`
     );
 
-    metaCache = {
-      items,
-      cachedAt: now,
-      syncedAtStr: syncedAt,
-      syncedAtIso,
-      error: null,
-    };
-
     return { items, syncedAt, syncedAtIso, error: null };
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error("[DriveList] Failed to list Drive files:", errorMsg);
-    metaCache = {
-      items: [],
-      cachedAt: now,
-      syncedAtStr: syncedAt,
-      syncedAtIso,
-      error: `Drive API Error: ${errorMsg}`,
-    };
-    return { items: [], syncedAt, syncedAtIso, error: metaCache.error };
+    return { items: [], syncedAt, syncedAtIso, error: `Drive API Error: ${errorMsg}` };
   }
 }

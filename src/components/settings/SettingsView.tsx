@@ -94,10 +94,13 @@ export function SettingsView({
       } catch {
         // The resync result still stands when the status label cannot be refreshed.
       }
-      if (!resetOk || result === "error" || result === "offline") {
+      if (!resetOk || result === "offline" || result === "server" || result === "auth") {
         setRefreshNote({
           tone: "error",
-          text: "Full resync could not finish. Try again when Drive is reachable.",
+          text:
+            result === "offline"
+              ? "Full resync could not finish because you are offline."
+              : "Full resync could not finish. The server or Google Drive did not respond. Try again in a minute.",
         });
         return;
       }

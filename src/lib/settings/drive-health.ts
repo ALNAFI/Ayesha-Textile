@@ -2,7 +2,7 @@ import "server-only";
 
 import { invalidateCustomerDetail } from "@/lib/customers/detail";
 import { invalidateFilePreview } from "@/lib/files/preview";
-import { invalidateDriveMetaCache, listDriveExcelMetadata } from "@/lib/drive/list";
+import { listDriveExcelMetadata } from "@/lib/drive/list";
 import { isDriveConfigured, resetDriveParsedCache } from "@/lib/drive/service";
 import type { DriveHealth } from "@/lib/settings/types";
 
@@ -57,7 +57,6 @@ export async function refreshWorkspaceData(): Promise<
   | { ok: false; health: DriveHealth }
 > {
   resetDriveParsedCache();
-  invalidateDriveMetaCache();
   invalidateCustomerDetail();
   invalidateFilePreview();
 

@@ -6,9 +6,6 @@ import type {
   DashboardSnapshot,
 } from "@/lib/dashboard/types";
 import {
-  getDriveStatus,
-  isDriveConfigured,
-  loadDriveWorkspace,
   type DriveWorkspace,
 } from "@/lib/drive/service";
 import type { CustomerLedger, DriveExcelFile } from "@/lib/excel/ledger";
@@ -142,33 +139,4 @@ export function buildDashboardSnapshot(loaded: DriveWorkspace): DashboardSnapsho
     recentFiles,
     searchItems,
   };
-}
-
-export async function getDashboardSnapshot(
-  forceRefresh = false
-): Promise<DashboardSnapshot> {
-  if (!isDriveConfigured()) {
-    const status = getDriveStatus();
-    const emptyStats = {
-      totalOutstanding: 0,
-      totalCustomers: 0,
-      otherFiles: 0,
-      outstandingIncomplete: false,
-      incompleteCustomerCount: 0,
-    };
-    return {
-      available: false,
-      status: "not_configured",
-      message:
-        status.message ||
-        "Google Drive credentials are not configured yet. Dashboard totals will appear after Drive integration.",
-      refreshedAt: null,
-      refreshedAtIso: null,
-      stats: emptyStats,
-      recentFiles: [],
-      searchItems: [],
-    };
-  }
-
-  return buildDashboardSnapshot(await loadDriveWorkspace(forceRefresh));
 }

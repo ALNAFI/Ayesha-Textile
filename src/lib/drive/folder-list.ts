@@ -1,4 +1,5 @@
 import "server-only";
+import { addTiming } from "@/lib/server-timing";
 
 type DriveFile = {
   id?: string | null;
@@ -41,6 +42,12 @@ export function clearFolderListCache() {
   listedCache = null;
 }
 
+/** The listing this instance already holds, if still within its TTL. No Drive call. */
+export function peekFolderListing(): DriveFile[] | null {
+  if (!listedCache || Date.now() - listedCache.at >= LIST_TTL_MS) return null;
+  return listedCache.files;
+}
+
 /** One try, then a single retry. Each attempt has its own timeout. */
 export async function withDriveRetry<T>(
   label: string,
@@ -71,6 +78,7 @@ export async function listAllFolderFiles(
   assertDriveFolderId(folderId);
   const files: DriveFile[] = [];
   let pageToken: string | undefined;
+  const started = performance.now();
 
   do {
     const pageTokenForRequest = pageToken;
@@ -91,6 +99,7 @@ export async function listAllFolderFiles(
     pageToken = response.data.nextPageToken || undefined;
   } while (pageToken);
 
+  addTiming("drive-list", performance.now() - started, `${files.length} items`);
   return files;
 }
 
@@ -106,6 +115,7 @@ export async function listFolderShared(
 ): Promise<DriveFile[]> {
   const now = Date.now();
   if (!forceRefresh && listedCache && now - listedCache.at < LIST_TTL_MS) {
+    addTiming("drive-list", 0, "cached");
     return listedCache.files;
   }
   if (listInflight) return listInflight;

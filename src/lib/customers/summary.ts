@@ -10,9 +10,6 @@ import type {
   CustomerListSnapshot,
 } from "@/lib/customers/types";
 import {
-  getDriveStatus,
-  isDriveConfigured,
-  loadDriveWorkspace,
   type DriveWorkspace,
 } from "@/lib/drive/service";
 import type { DriveExcelFile } from "@/lib/excel/ledger";
@@ -108,26 +105,4 @@ export function buildCustomersSnapshot(loaded: DriveWorkspace): CustomerListSnap
     statusCounts,
     items,
   };
-}
-
-export async function getCustomersSnapshot(
-  forceRefresh = false
-): Promise<CustomerListSnapshot> {
-  if (!isDriveConfigured()) {
-    const status = getDriveStatus();
-    return {
-      available: false,
-      status: "not_configured",
-      message:
-        status.message ||
-        "Google Drive credentials are not configured yet. Customer balances will appear after Drive integration.",
-      refreshedAt: null,
-      refreshedAtIso: null,
-      totalCount: 0,
-      statusCounts: emptyCounts(),
-      items: [],
-    };
-  }
-
-  return buildCustomersSnapshot(await loadDriveWorkspace(forceRefresh));
 }

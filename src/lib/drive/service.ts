@@ -4,7 +4,7 @@
  */
 
 import "server-only";
-import { google } from "googleapis";
+import { google, type drive_v3 } from "googleapis";
 import type { DriveExcelFile } from "@/lib/excel/ledger";
 import { parseExcelBuffer } from "@/lib/excel/parser";
 import { isExcelDriveItem } from "@/lib/drive/excel-files";
@@ -13,28 +13,12 @@ import {
   clearFolderListCache,
   listFolderShared,
   mapWithConcurrency,
+  peekFolderListing,
   withDriveRetry,
 } from "@/lib/drive/folder-list";
 import { excelFolderSignature } from "@/lib/drive/signature";
-
-export interface DriveConfigStatus {
-  isConfigured: boolean;
-  hasFolderId: boolean;
-  hasServiceAccount: boolean;
-  folderIdMasked: string;
-  rawFolderIdMasked: string;
-  clientEmailMasked: string;
-  scope: string;
-  mode: "real_drive" | "error" | "not_configured";
-  lastSyncedAt: string | null;
-  fileCount: number;
-  dueCount: number;
-  otherCount: number;
-  message: string;
-  keyStatus: "valid_pem" | "invalid_key_id" | "missing" | "invalid_format";
-  keyStatusMessage: string;
-  error?: string | null;
-}
+import { addTiming } from "@/lib/server-timing";
+import { ByteLru } from "@/lib/drive/byte-lru";
 
 export type DriveWorkspaceMeta = {
   id: string;
@@ -69,6 +53,16 @@ type ParsedEntry = {
 let memoryCache: CacheState | null = null;
 /** Parsed workbook by Drive file id. Survives forceRefresh. */
 const parsedById = new Map<string, ParsedEntry>();
+/**
+ * Raw workbook bytes by Drive file id, from sync or detail downloads, so a
+ * customer page and sync can share a download at the same modifiedTime.
+ * At most ~50 MB in total (2 MB per file); least recently used goes first.
+ */
+const rawById = new ByteLru(50 * 1024 * 1024, 2 * 1024 * 1024);
+
+function rememberRaw(id: string, modifiedTime: string | null, buffer: Buffer) {
+  rawById.set(id, modifiedTime, buffer);
+}
 let workspaceInflight: Promise<DriveWorkspace> | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const DOWNLOAD_CONCURRENCY = 8;
@@ -189,7 +183,11 @@ export function isDriveConfigured(): boolean {
   );
 }
 
-export function createDriveClientFromEnv() {
+/** One client per server instance, so its Google access token is reused between requests. */
+let readClient: drive_v3.Drive | null = null;
+
+export function createDriveClientFromEnv(): drive_v3.Drive {
+  if (readClient) return readClient;
   const { clientEmail, privateKey, keyValidation } = getServiceAccountCredentials();
   if (!clientEmail) {
     throw new Error(
@@ -206,7 +204,8 @@ export function createDriveClientFromEnv() {
     scopes: ["https://www.googleapis.com/auth/drive.readonly"],
   });
 
-  return google.drive({ version: "v3", auth });
+  readClient = google.drive({ version: "v3", auth });
+  return readClient;
 }
 
 function createDriveClient() {
@@ -240,14 +239,34 @@ function rememberWorkspace(workspace: DriveWorkspace, cachedAt: number): DriveWo
  * Re-list the folder and reuse a parsed workbook only when modifiedTime is unchanged.
  * Does not clear the per-file cache. Overlapping calls share one run.
  */
-export async function loadDriveWorkspace(forceRefresh = false): Promise<DriveWorkspace> {
+export async function loadDriveWorkspace(
+  forceRefresh = false,
+  /** A signature from a fresh folder listing (drive-signature). Matching data is reused. */
+  expectedSignature: string | null = null
+): Promise<DriveWorkspace> {
   const now = Date.now();
+  if (
+    expectedSignature &&
+    memoryCache?.ok &&
+    memoryCache.failedFiles.length === 0 &&
+    memoryCache.signature === expectedSignature
+  ) {
+    addTiming("workspace", 0, "signature match");
+    return memoryCache;
+  }
   if (!forceRefresh && memoryCache && now - memoryCache.cachedAt < CACHE_TTL_MS) {
+    addTiming("workspace", 0, "cached");
     return memoryCache;
   }
   if (workspaceInflight) return workspaceInflight;
 
-  const run = readDriveWorkspace(forceRefresh);
+  // Skip re-listing when this instance's listing already has the expected signature.
+  const listing = peekFolderListing();
+  const listingMatches =
+    expectedSignature != null &&
+    listing != null &&
+    excelFolderSignature(listing.filter(isExcelDriveItem)) === expectedSignature;
+  const run = readDriveWorkspace(forceRefresh && !listingMatches);
   workspaceInflight = run;
   run.finally(() => {
     if (workspaceInflight === run) workspaceInflight = null;
@@ -316,35 +335,53 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
       `[DriveService] Querying Google Drive folder "${maskString(folderId, 4, 4)}" for files...`
     );
 
-    try {
-      const folderRes = await drive.files.get({
-        fileId: folderId,
-        fields: "id, name, mimeType",
-        supportsAllDrives: true,
-      });
-      console.log(
-        `[DriveService] Confirmed folder access: "${folderRes.data.name}" (${folderRes.data.id})`
-      );
-    } catch (folderAccessErr: unknown) {
-      const status = (folderAccessErr as { code?: number })?.code;
-      const msg =
-        folderAccessErr instanceof Error
-          ? folderAccessErr.message
-          : String(folderAccessErr);
-      if (status === 404 || msg.includes("File not found")) {
-        const errorMsg = `Google Drive folder not found (404). Either the folder ID is incorrect or the folder has not been shared with the service account (${clientEmail}). Please share the folder with this email as Viewer.`;
-        console.error(`[DriveService] ${errorMsg}`);
-        return fail(errorMsg);
+    /** Explains a failed or empty listing: folder missing or not shared. Null when access is fine. */
+    const folderAccessError = async (): Promise<string | null> => {
+      try {
+        const folderStarted = performance.now();
+        const folderRes = await drive.files.get({
+          fileId: folderId,
+          fields: "id, name, mimeType",
+          supportsAllDrives: true,
+        });
+        addTiming("drive-folder", performance.now() - folderStarted);
+        console.log(
+          `[DriveService] Confirmed folder access: "${folderRes.data.name}" (${folderRes.data.id})`
+        );
+      } catch (folderAccessErr: unknown) {
+        const status = (folderAccessErr as { code?: number })?.code;
+        const msg =
+          folderAccessErr instanceof Error
+            ? folderAccessErr.message
+            : String(folderAccessErr);
+        if (status === 404 || msg.includes("File not found")) {
+          const errorMsg = `Google Drive folder not found (404). Either the folder ID is incorrect or the folder has not been shared with the service account (${clientEmail}). Please share the folder with this email as Viewer.`;
+          console.error(`[DriveService] ${errorMsg}`);
+          return errorMsg;
+        }
+        if (status === 403 || msg.includes("permission")) {
+          const errorMsg = `Permission denied (403) accessing Google Drive folder. Please share folder "${maskString(folderId, 4, 4)}" with service account "${clientEmail}" as Viewer.`;
+          console.error(`[DriveService] ${errorMsg}`);
+          return errorMsg;
+        }
+        throw folderAccessErr;
       }
-      if (status === 403 || msg.includes("permission")) {
-        const errorMsg = `Permission denied (403) accessing Google Drive folder. Please share folder "${maskString(folderId, 4, 4)}" with service account "${clientEmail}" as Viewer.`;
-        console.error(`[DriveService] ${errorMsg}`);
-        return fail(errorMsg);
-      }
-      throw folderAccessErr;
-    }
+      return null;
+    };
 
-    const allItems = await listFolderShared(drive, folderId, forceRefresh);
+    // Folder access is only checked when the listing fails or is empty, to explain why.
+    let allItems: Awaited<ReturnType<typeof listFolderShared>> = [];
+    let listError: unknown = null;
+    try {
+      allItems = await listFolderShared(drive, folderId, forceRefresh);
+    } catch (error) {
+      listError = error;
+    }
+    if (listError || allItems.length === 0) {
+      const accessError = await folderAccessError();
+      if (accessError) return fail(accessError);
+      if (listError) throw listError;
+    }
     console.log(
       `[DriveService] Drive files.list returned ${allItems.length} total items in folder.`
     );
@@ -363,7 +400,8 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
     if (excelFiles.length === 0) {
       const infoMsg = `No .xlsx or .xls Excel files were found inside Google Drive folder "${maskString(folderId, 4, 4)}".`;
       console.log(`[DriveService] ${infoMsg}`);
-      for (const id of parsedById.keys()) parsedById.delete(id);
+      parsedById.clear();
+      rawById.clear();
       return rememberWorkspace(
         {
           ok: true,
@@ -388,6 +426,7 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
     for (const id of parsedById.keys()) {
       if (!liveIds.has(id)) parsedById.delete(id);
     }
+    rawById.retain(liveIds);
 
     const parsedFiles: DriveExcelFile[] = [];
     const failedFiles: string[] = [];
@@ -408,9 +447,14 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
       }
 
       try {
-        const downloadStarted = performance.now();
-        const buffer = await downloadDriveMedia(drive, file.id);
-        downloadMs += performance.now() - downloadStarted;
+        // Reuse bytes a customer page already downloaded at this modifiedTime.
+        let buffer = rawById.get(file.id, modifiedTime);
+        if (!buffer) {
+          const downloadStarted = performance.now();
+          buffer = await downloadDriveMedia(drive, file.id);
+          downloadMs += performance.now() - downloadStarted;
+          rememberRaw(file.id, file.modifiedTime ?? null, buffer);
+        }
 
         const sizeStr = formatFileSize(Number(file.size) || buffer.byteLength);
         const lastModified = formatIsoToDisplay(file.modifiedTime);
@@ -451,6 +495,9 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
       console.log(`[drive] failed files: ${failedFiles.join(", ")}`);
     }
 
+    addTiming("drive-download", downloadMs, `sum of ${downloaded} files, ${reused} reused`);
+    addTiming("download-wall", performance.now() - fetchStarted);
+    addTiming("parse", parseMs);
     console.log(`[drive] files downloaded=${downloaded} reused=${reused}`);
     console.log(`[drive] download total ${Math.round(downloadMs)}ms`);
     console.log(`[drive] parse total ${Math.round(parseMs)}ms`);
@@ -516,12 +563,14 @@ export async function getDriveFileById(fileId: string): Promise<DriveExcelFile |
   return matched || null;
 }
 
-export async function downloadDriveExcelInFolder(fileId: string): Promise<{
-  buffer: Buffer;
+export type DriveExcelMeta = {
   name: string;
   modifiedTime: string | null;
   size: number;
-} | null> {
+};
+
+/** Metadata for an Excel file directly inside the configured folder; null when it is not one. */
+export async function getDriveExcelMeta(fileId: string): Promise<DriveExcelMeta | null> {
   if (!isDriveConfigured()) return null;
 
   const { folderId } = getServiceAccountCredentials();
@@ -541,76 +590,42 @@ export async function downloadDriveExcelInFolder(fileId: string): Promise<{
     return null;
   }
 
-  const fileMedia = await withDriveRetry("files.get media", () =>
-    drive.files.get(
-      { fileId, alt: "media", supportsAllDrives: true },
-      {
-        responseType: "arraybuffer",
-        signal: AbortSignal.timeout(DRIVE_REQUEST_TIMEOUT_MS),
-      }
-    )
-  );
-
   return {
-    buffer: Buffer.from(fileMedia.data as ArrayBuffer),
     name,
     modifiedTime: meta.data.modifiedTime || null,
     size: Number(meta.data.size) || 0,
   };
 }
 
-export function getDriveStatus(): DriveConfigStatus {
-  const { clientEmail, privateKey, folderId, keyValidation } =
-    getServiceAccountCredentials();
-  const configured = Boolean(
-    clientEmail && privateKey && folderId && keyValidation.status === "valid_pem"
-  );
-
-  const folderIdMasked = folderId ? maskString(folderId, 4, 4) : "Not configured";
-  const clientEmailMasked = clientEmail ? maskEmail(clientEmail) : "Not configured";
-
-  const files = memoryCache?.files || [];
-  const dueCount = files.filter((f) => f.isDueFile).length;
-  const otherCount = files.length - dueCount;
-
-  let mode: "real_drive" | "error" | "not_configured" = "not_configured";
-  if (configured && !memoryCache?.error) {
-    mode = "real_drive";
-  } else if (memoryCache?.error || keyValidation.status !== "valid_pem") {
-    mode = "error";
+/** File bytes: reused when sync (or an earlier read) already holds this modifiedTime. */
+export async function readDriveExcelBuffer(
+  fileId: string,
+  modifiedTime: string | null,
+  forceDownload = false
+): Promise<Buffer> {
+  const reused = forceDownload ? undefined : rawById.get(fileId, modifiedTime);
+  if (reused) {
+    addTiming("drive-download", 0, "reused");
+    return reused;
   }
 
-  let message = "Operating with real Google Drive API synchronization.";
-  if (keyValidation.status !== "valid_pem") {
-    message = keyValidation.message;
-  } else if (!folderId) {
-    message = "GOOGLE_DRIVE_FOLDER_ID is missing.";
-  } else if (!clientEmail) {
-    message = "GOOGLE_CLIENT_EMAIL is missing.";
-  } else if (memoryCache?.error) {
-    message = memoryCache.error;
-  }
+  const started = performance.now();
+  const buffer = await downloadDriveMedia(createDriveClientFromEnv(), fileId);
+  addTiming("drive-download", performance.now() - started, "downloaded");
+  rememberRaw(fileId, modifiedTime, buffer);
+  return buffer;
+}
 
-  return {
-    isConfigured: configured,
-    hasFolderId: Boolean(folderId),
-    hasServiceAccount: Boolean(clientEmail && keyValidation.status === "valid_pem"),
-    folderIdMasked,
-    rawFolderIdMasked: folderIdMasked,
-    clientEmailMasked,
-    scope: "https://www.googleapis.com/auth/drive.readonly",
-    mode,
-    lastSyncedAt: memoryCache?.syncedAt || null,
-    fileCount: files.length,
-    dueCount,
-    otherCount,
-    message,
-    keyStatus: keyValidation.status,
-    keyStatusMessage: keyValidation.message,
-    error:
-      memoryCache?.error ||
-      (keyValidation.status !== "valid_pem" ? keyValidation.message : null),
-  };
+export async function downloadDriveExcelInFolder(fileId: string): Promise<{
+  buffer: Buffer;
+  name: string;
+  modifiedTime: string | null;
+  size: number;
+} | null> {
+  const meta = await getDriveExcelMeta(fileId);
+  if (!meta) return null;
+  const buffer = await readDriveExcelBuffer(fileId, meta.modifiedTime);
+  return { buffer, ...meta };
 }
 
 /** Drops the short-lived bundle only. Parsed workbooks stay until a hard reset. */
@@ -621,6 +636,7 @@ export function invalidateDriveCache() {
 /** Clears parsed workbooks and listings. Settings refresh is the only caller. */
 export function resetDriveParsedCache() {
   parsedById.clear();
+  rawById.clear();
   memoryCache = null;
   clearFolderListCache();
 }
