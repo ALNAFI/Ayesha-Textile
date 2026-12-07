@@ -15,6 +15,8 @@ import { matchesFileSearch } from "@/lib/files/search";
 import { sortFileItems } from "@/lib/files/sort";
 import type { FileListSnapshot } from "@/lib/files/types";
 import { formatRefreshTime } from "@/lib/dashboard/format";
+import { useBackgroundRevalidate } from "@/hooks/use-background-revalidate";
+import { fileListChanged } from "@/lib/files/changed";
 import { cn } from "@/lib/utils";
 
 type DataViewProps = {
@@ -23,6 +25,7 @@ type DataViewProps = {
 
 export function DataView({ initialData }: DataViewProps) {
   const [data, setData] = useState(initialData);
+  useBackgroundRevalidate("/api/files", data, setData, fileListChanged);
   const [query, setQuery] = useState("");
   const [pending, startTransition] = useTransition();
 

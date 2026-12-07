@@ -11,10 +11,13 @@ import {
 /**
  * offline: the request itself failed (no network) or the browser reports offline.
  * server:  the server answered with an error (Drive error, timeout, 5xx).
+ * updating: saved data is on screen while a background check runs.
+ * syncing: the user pressed Refresh.
  * A 401 is not a status: PwaClient sends the user to /login.
  */
 export type SyncStatus =
   | "loading"
+  | "updating"
   | "syncing"
   | "fresh"
   | "uptodate"
@@ -282,6 +285,11 @@ function startSync(
   return job;
 }
 
+/** Forced background sync, e.g. after a row save. Screens update when it lands. */
+export function refreshSyncedData(): Promise<SyncResult> {
+  return startSync(true);
+}
+
 /** Warm IndexedDB/localStorage and refresh in the background once per session. */
 export function warmSyncedCache(): void {
   if (typeof window === "undefined") return;
@@ -346,7 +354,8 @@ export function useSyncedData<T>(key: string) {
       return;
     }
     if (!mounted.current) return;
-    if (!cached) setStatus("loading");
+    // Saved data stays on screen; only a small "Updating…" note shows.
+    setStatus(cached ? "updating" : "loading");
     const result = await startSync(force);
     if (!mounted.current) return;
     await applyFromCache(result);

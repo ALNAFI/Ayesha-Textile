@@ -10,6 +10,12 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["exceljs"],
+  experimental: {
+    // Keep visited dynamic pages in the client router cache for 5 minutes, so
+    // going back to a page is instant instead of showing loading.tsx again.
+    // Pages refresh their data in the background; a row save purges this cache.
+    staleTimes: { dynamic: 300 },
+  },
   async headers() {
     return [
       {

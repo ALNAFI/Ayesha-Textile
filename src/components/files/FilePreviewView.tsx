@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useBackgroundRevalidate } from "@/hooks/use-background-revalidate";
+import { filePreviewChanged } from "@/lib/files/changed";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -19,6 +21,7 @@ type FilePreviewViewProps = {
 
 export function FilePreviewView({ initialData }: FilePreviewViewProps) {
   const [data, setData] = useState(initialData);
+  useBackgroundRevalidate(`/api/files/${initialData.id}`, data, setData, filePreviewChanged);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 

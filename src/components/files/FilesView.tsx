@@ -20,6 +20,8 @@ import type {
   FileListSort,
 } from "@/lib/files/types";
 import { formatRefreshTime } from "@/lib/dashboard/format";
+import { useBackgroundRevalidate } from "@/hooks/use-background-revalidate";
+import { fileListChanged } from "@/lib/files/changed";
 import { cn } from "@/lib/utils";
 
 const MOBILE_FILE_FILTERS: Array<{ id: FileListFilter; label: string }> = [
@@ -34,6 +36,7 @@ type FilesViewProps = {
 
 export function FilesView({ initialData }: FilesViewProps) {
   const [data, setData] = useState(initialData);
+  useBackgroundRevalidate("/api/files", data, setData, fileListChanged);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FileListFilter>("all");
   const [sort, setSort] = useState<FileListSort>("newest");

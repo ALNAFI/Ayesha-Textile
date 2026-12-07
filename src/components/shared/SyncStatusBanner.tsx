@@ -2,6 +2,7 @@ import type { SyncStatus } from "@/hooks/use-synced-data";
 
 /** Short label for the floating banner shown over saved data. */
 const BANNER_TEXT: Partial<Record<SyncStatus, string>> = {
+  updating: "Updating…",
   offline: "You are offline. Showing saved data.",
   server: "Server or Google Drive is slow. Showing saved data.",
   partial: "Some files could not be updated. Will retry.",
@@ -31,6 +32,12 @@ export function SyncStatusBanner({ status }: { status: SyncStatus }) {
   return (
     <p
       role="status"
+      // "Updating…" fades in late, so a quick background check never flashes it.
+      style={
+        status === "updating"
+          ? { animation: "fade-in 200ms ease-out 600ms both" }
+          : undefined
+      }
       className="pointer-events-none fixed left-1/2 top-[calc(var(--header-height)+0.5rem)] z-40 -translate-x-1/2 rounded-full border border-border bg-surface/95 px-3 py-1 text-xs text-muted shadow-[var(--shadow-soft)]"
     >
       {label}

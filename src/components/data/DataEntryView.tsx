@@ -33,7 +33,15 @@ import {
   validateEntry,
   type EntryOp,
 } from "@/lib/data-entry/optimistic";
+import { afterRowSaved } from "@/lib/data-entry/after-save";
 import { cn } from "@/lib/utils";
+
+/**
+ * Last loaded form + rows per file, for this browser session. Coming back to a
+ * file shows them at once while Drive is re-checked in the background. Saves
+ * still send the modifiedTime the user saw, so the server's 409 check applies.
+ */
+const schemaCache = new Map<string, EntrySchema>();
 
 type DataEntryViewProps = {
   fileId: string;
@@ -66,10 +74,15 @@ const inputClass = cn(
 );
 
 export function DataEntryView({ fileId }: DataEntryViewProps) {
-  const [schema, setSchema] = useState<EntrySchema | null>(null);
+  const [schema, setSchema] = useState<EntrySchema | null>(
+    () => schemaCache.get(fileId) ?? null
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(() => !schemaCache.has(fileId));
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const cached = schemaCache.get(fileId);
+    return cached ? emptyValues(cached.fields) : {};
+  });
   const [selectedRow, setSelectedRow] = useState<number | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [pending, setPending] = useState(0);
@@ -79,7 +92,9 @@ export function DataEntryView({ fileId }: DataEntryViewProps) {
     { type: "ok" | "error"; text: string } | null
   >(null);
   const formRef = useRef<HTMLFormElement | null>(null);
-  const modifiedRef = useRef<string | null>(null);
+  const modifiedRef = useRef<string | null>(
+    schemaCache.get(fileId)?.modifiedTime ?? null
+  );
   const queueRef = useRef<EntryOp[]>([]);
   const runningRef = useRef(false);
 
@@ -117,9 +132,39 @@ export function DataEntryView({ fileId }: DataEntryViewProps) {
     [fileId]
   );
 
+  /** Background check for a file shown from the session copy. Updates only if it changed. */
+  const revalidate = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/data/${fileId}`, { cache: "no-store" });
+      const json = (await res.json()) as EntrySchema | EntryError;
+      // On failure keep the saved copy; a save is still checked by the server.
+      if (!res.ok || !json.ok) return;
+      if (json.modifiedTime === modifiedRef.current) return;
+      // A save is running: its answer from Drive replaces the screen anyway.
+      if (runningRef.current || queueRef.current.length > 0) return;
+      modifiedRef.current = json.modifiedTime;
+      setSchema(json);
+      setValues(emptyValues(json.fields));
+      setSelectedRow(null);
+      setConfirmingDelete(false);
+      setNotice({
+        type: "ok",
+        text: "This file changed in Google Drive. The latest rows are shown.",
+      });
+    } catch {
+      // Offline: keep the saved copy.
+    }
+  }, [fileId]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (schemaCache.has(fileId)) void revalidate();
+    else void load();
+  }, [fileId, load, revalidate]);
+
+  // Remember the settled screen (never a half-saved optimistic one).
+  useEffect(() => {
+    if (schema && pending === 0) schemaCache.set(fileId, schema);
+  }, [fileId, schema, pending]);
 
   const balanceTile = useMemo(() => {
     if (!schema || schema.mode !== "ledger" || schema.currentBalance == null) {
@@ -242,6 +287,7 @@ export function DataEntryView({ fileId }: DataEntryViewProps) {
               : prev
           );
           setSaved(true);
+          afterRowSaved(fileId);
         }
       }
     } finally {

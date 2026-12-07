@@ -1,4 +1,4 @@
-import { get, set, clear, createStore } from "idb-keyval";
+import { get, set, del, clear, createStore } from "idb-keyval";
 
 export const CACHE_VERSION = 1;
 
@@ -93,10 +93,21 @@ export async function cacheGet<T>(key: string): Promise<T | undefined> {
   return value as T;
 }
 
-export async function cacheSet(key: string, value: unknown): Promise<void> {
+/** `local: false` keeps large values out of localStorage (memory + IndexedDB only). */
+export async function cacheSet(
+  key: string,
+  value: unknown,
+  options: { local?: boolean } = {}
+): Promise<void> {
   memory.set(key, value);
-  writeLocal(key, value);
+  if (options.local !== false) writeLocal(key, value);
   await set(key, value, store);
+}
+
+export async function cacheDelete(key: string): Promise<void> {
+  memory.delete(key);
+  removeLocal(key);
+  await del(key, store);
 }
 
 export async function cacheClear(): Promise<void> {

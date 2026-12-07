@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -23,14 +23,122 @@ import { DetailActionBar } from "@/components/customers/detail/DetailActionBar";
 import { DetailBalanceCard } from "@/components/customers/detail/DetailBalanceCard";
 import { DetailFileInfoCard } from "@/components/customers/detail/DetailFileInfoCard";
 import { DetailStatTile } from "@/components/customers/detail/DetailStatTile";
+import { CustomerDetailSkeleton } from "@/components/customers/detail/CustomerDetailSkeleton";
 import { FavoriteToggle } from "@/components/shared/FavoriteToggle";
+import { RecordRecentOpen } from "@/components/shared/RecordRecentOpen";
+import {
+  SyncStatusBanner,
+  syncFailureText,
+} from "@/components/shared/SyncStatusBanner";
+import { siteConfig } from "@/config/site";
 import { formatBDT } from "@/lib/dashboard/format";
+import {
+  customerDetailChanged,
+  forgetCustomerDetail,
+  peekCustomerDetail,
+  readCustomerDetail,
+  saveCustomerDetail,
+} from "@/lib/customers/detail-cache";
 import type { CustomerDetailSnapshot } from "@/lib/customers/detail-types";
 import { cn } from "@/lib/utils";
 
-type CustomerDetailViewProps = {
-  initialData: CustomerDetailSnapshot;
-};
+type LoadProblem = "offline" | "server" | null;
+
+/**
+ * Stale-while-revalidate: shows the saved copy of this customer at once, then
+ * asks the server (which checks the file's modifiedTime on Drive) in the
+ * background and updates the screen only when something changed.
+ */
+export function CustomerDetailView({ fileId }: { fileId: string }) {
+  const [data, setData] = useState<CustomerDetailSnapshot | null>(() =>
+    peekCustomerDetail(fileId)
+  );
+  const [checking, setChecking] = useState(true);
+  const [problem, setProblem] = useState<LoadProblem>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const peeked = peekCustomerDetail(fileId);
+      const saved = peeked ?? (await readCustomerDetail(fileId));
+      if (cancelled) return;
+      if (!peeked && saved) setData(saved);
+
+      let next: CustomerDetailSnapshot | null = null;
+      let failure: LoadProblem = null;
+      try {
+        const res = await fetch(`/api/customers/${encodeURIComponent(fileId)}`, {
+          cache: "no-store",
+        });
+        // 401: PwaClient is already sending the user to /login.
+        if (res.ok) next = (await res.json()) as CustomerDetailSnapshot;
+        else if (res.status !== 401) failure = "server";
+      } catch {
+        // The request itself failed: no network.
+        failure = "offline";
+      }
+      if (cancelled) return;
+
+      if (next && next.status === "error" && saved) {
+        // A Drive error never replaces good saved data.
+        failure = "server";
+      } else if (next) {
+        if (!saved || customerDetailChanged(saved, next)) setData(next);
+        if (next.status === "ready") saveCustomerDetail(next);
+        else forgetCustomerDetail(fileId);
+      }
+      setProblem(failure);
+      setChecking(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId]);
+
+  const customerName = data?.customerName;
+  useEffect(() => {
+    if (customerName) document.title = `${customerName} · ${siteConfig.name}`;
+  }, [customerName]);
+
+  if (!data) {
+    if (checking) return <CustomerDetailSkeleton />;
+    return (
+      <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-5 py-8 text-sm text-muted">
+        <p>Customer details could not be loaded.</p>
+        <p className="mt-1">{syncFailureText(problem ?? "error")}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-4 text-sm font-medium text-accent"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <SyncStatusBanner status={problem ?? (checking ? "updating" : "fresh")} />
+      {data.available && data.customerName ? (
+        <RecordRecentOpen
+          id={data.id}
+          kind="customer"
+          title={data.customerName}
+          subtitle={data.location}
+          href={data.href}
+        />
+      ) : null}
+      <CustomerDetailBody
+        data={data}
+        onData={(next) => {
+          setData(next);
+          saveCustomerDetail(next);
+        }}
+      />
+    </>
+  );
+}
 
 function SummaryValue({
   value,
@@ -59,8 +167,13 @@ function SummaryValue({
   );
 }
 
-export function CustomerDetailView({ initialData }: CustomerDetailViewProps) {
-  const [data, setData] = useState(initialData);
+function CustomerDetailBody({
+  data,
+  onData,
+}: {
+  data: CustomerDetailSnapshot;
+  onData: (next: CustomerDetailSnapshot) => void;
+}) {
   const [tab, setTab] = useState<"transactions" | "preview">("transactions");
   const [copied, setCopied] = useState(false);
   const [shareHint, setShareHint] = useState<string | null>(null);
@@ -85,7 +198,7 @@ export function CustomerDetailView({ initialData }: CustomerDetailViewProps) {
       });
       if (!res.ok) return;
       const next = (await res.json()) as CustomerDetailSnapshot;
-      setData(next);
+      onData(next);
     });
   }
 
