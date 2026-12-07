@@ -11,11 +11,13 @@ export const dynamic = "force-dynamic";
 
 const noStore = { "Cache-Control": "private, no-store" };
 
-export function POST() {
-  return withServerTiming(sync);
+const SIGNATURE_RE = /^[0-9a-f]{16}$/;
+
+export function POST(request: Request) {
+  return withServerTiming(() => sync(request));
 }
 
-async function sync() {
+async function sync(request: Request) {
   const auth = await requireApiSession();
   if ("response" in auth) return auth.response;
 
@@ -26,7 +28,12 @@ async function sync() {
     );
   }
 
-  const loaded = await loadDriveWorkspace(true);
+  // The signature the client just got from /api/drive-signature (a fresh listing).
+  const sig = new URL(request.url).searchParams.get("sig");
+  const loaded = await loadDriveWorkspace(
+    true,
+    sig && SIGNATURE_RE.test(sig) ? sig : null
+  );
   if (!loaded.ok) {
     return NextResponse.json(
       { error: loaded.error || "Google Drive could not be reached." },

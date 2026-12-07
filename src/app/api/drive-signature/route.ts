@@ -41,6 +41,7 @@ async function signature() {
 
   try {
     const drive = createDriveClientFromEnv();
+    // Always a fresh listing: this is the freshness check every sync relies on.
     const items = await listFolderShared(drive, folderId, true);
     const excel = items.filter(isExcelDriveItem);
     const signature = excelFolderSignature(excel);

@@ -175,7 +175,10 @@ async function runSharedSync(
       // Another tab already stored this attempt as incomplete. Do not POST again.
       if (!force && !startedIncomplete && isIncomplete(again)) return "partial";
 
-      const response = await fetch("/api/sync", { method: "POST", cache: "no-store" });
+      const response = await fetch(`/api/sync?sig=${encodeURIComponent(signature)}`, {
+        method: "POST",
+        cache: "no-store",
+      });
       if (!response.ok) throw new Error("sync failed");
       const payload = (await response.json()) as Partial<SyncPayload>;
       if (payload.dashboard == null || payload.customers == null) {

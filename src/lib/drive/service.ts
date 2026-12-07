@@ -13,6 +13,7 @@ import {
   clearFolderListCache,
   listFolderShared,
   mapWithConcurrency,
+  peekFolderListing,
   withDriveRetry,
 } from "@/lib/drive/folder-list";
 import { excelFolderSignature } from "@/lib/drive/signature";
@@ -246,15 +247,34 @@ function rememberWorkspace(workspace: DriveWorkspace, cachedAt: number): DriveWo
  * Re-list the folder and reuse a parsed workbook only when modifiedTime is unchanged.
  * Does not clear the per-file cache. Overlapping calls share one run.
  */
-export async function loadDriveWorkspace(forceRefresh = false): Promise<DriveWorkspace> {
+export async function loadDriveWorkspace(
+  forceRefresh = false,
+  /** A signature from a fresh folder listing (drive-signature). Matching data is reused. */
+  expectedSignature: string | null = null
+): Promise<DriveWorkspace> {
   const now = Date.now();
+  if (
+    expectedSignature &&
+    memoryCache?.ok &&
+    memoryCache.failedFiles.length === 0 &&
+    memoryCache.signature === expectedSignature
+  ) {
+    addTiming("workspace", 0, "signature match");
+    return memoryCache;
+  }
   if (!forceRefresh && memoryCache && now - memoryCache.cachedAt < CACHE_TTL_MS) {
     addTiming("workspace", 0, "cached");
     return memoryCache;
   }
   if (workspaceInflight) return workspaceInflight;
 
-  const run = readDriveWorkspace(forceRefresh);
+  // Skip re-listing when this instance's listing already has the expected signature.
+  const listing = peekFolderListing();
+  const listingMatches =
+    expectedSignature != null &&
+    listing != null &&
+    excelFolderSignature(listing.filter(isExcelDriveItem)) === expectedSignature;
+  const run = readDriveWorkspace(forceRefresh && !listingMatches);
   workspaceInflight = run;
   run.finally(() => {
     if (workspaceInflight === run) workspaceInflight = null;
@@ -323,37 +343,53 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
       `[DriveService] Querying Google Drive folder "${maskString(folderId, 4, 4)}" for files...`
     );
 
-    try {
-      const folderStarted = performance.now();
-      const folderRes = await drive.files.get({
-        fileId: folderId,
-        fields: "id, name, mimeType",
-        supportsAllDrives: true,
-      });
-      addTiming("drive-folder", performance.now() - folderStarted);
-      console.log(
-        `[DriveService] Confirmed folder access: "${folderRes.data.name}" (${folderRes.data.id})`
-      );
-    } catch (folderAccessErr: unknown) {
-      const status = (folderAccessErr as { code?: number })?.code;
-      const msg =
-        folderAccessErr instanceof Error
-          ? folderAccessErr.message
-          : String(folderAccessErr);
-      if (status === 404 || msg.includes("File not found")) {
-        const errorMsg = `Google Drive folder not found (404). Either the folder ID is incorrect or the folder has not been shared with the service account (${clientEmail}). Please share the folder with this email as Viewer.`;
-        console.error(`[DriveService] ${errorMsg}`);
-        return fail(errorMsg);
+    /** Explains a failed or empty listing: folder missing or not shared. Null when access is fine. */
+    const folderAccessError = async (): Promise<string | null> => {
+      try {
+        const folderStarted = performance.now();
+        const folderRes = await drive.files.get({
+          fileId: folderId,
+          fields: "id, name, mimeType",
+          supportsAllDrives: true,
+        });
+        addTiming("drive-folder", performance.now() - folderStarted);
+        console.log(
+          `[DriveService] Confirmed folder access: "${folderRes.data.name}" (${folderRes.data.id})`
+        );
+      } catch (folderAccessErr: unknown) {
+        const status = (folderAccessErr as { code?: number })?.code;
+        const msg =
+          folderAccessErr instanceof Error
+            ? folderAccessErr.message
+            : String(folderAccessErr);
+        if (status === 404 || msg.includes("File not found")) {
+          const errorMsg = `Google Drive folder not found (404). Either the folder ID is incorrect or the folder has not been shared with the service account (${clientEmail}). Please share the folder with this email as Viewer.`;
+          console.error(`[DriveService] ${errorMsg}`);
+          return errorMsg;
+        }
+        if (status === 403 || msg.includes("permission")) {
+          const errorMsg = `Permission denied (403) accessing Google Drive folder. Please share folder "${maskString(folderId, 4, 4)}" with service account "${clientEmail}" as Viewer.`;
+          console.error(`[DriveService] ${errorMsg}`);
+          return errorMsg;
+        }
+        throw folderAccessErr;
       }
-      if (status === 403 || msg.includes("permission")) {
-        const errorMsg = `Permission denied (403) accessing Google Drive folder. Please share folder "${maskString(folderId, 4, 4)}" with service account "${clientEmail}" as Viewer.`;
-        console.error(`[DriveService] ${errorMsg}`);
-        return fail(errorMsg);
-      }
-      throw folderAccessErr;
-    }
+      return null;
+    };
 
-    const allItems = await listFolderShared(drive, folderId, forceRefresh);
+    // Folder access is only checked when the listing fails or is empty, to explain why.
+    let allItems: Awaited<ReturnType<typeof listFolderShared>> = [];
+    let listError: unknown = null;
+    try {
+      allItems = await listFolderShared(drive, folderId, forceRefresh);
+    } catch (error) {
+      listError = error;
+    }
+    if (listError || allItems.length === 0) {
+      const accessError = await folderAccessError();
+      if (accessError) return fail(accessError);
+      if (listError) throw listError;
+    }
     console.log(
       `[DriveService] Drive files.list returned ${allItems.length} total items in folder.`
     );

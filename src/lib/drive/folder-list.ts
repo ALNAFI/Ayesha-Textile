@@ -42,6 +42,12 @@ export function clearFolderListCache() {
   listedCache = null;
 }
 
+/** The listing this instance already holds, if still within its TTL. No Drive call. */
+export function peekFolderListing(): DriveFile[] | null {
+  if (!listedCache || Date.now() - listedCache.at >= LIST_TTL_MS) return null;
+  return listedCache.files;
+}
+
 /** One try, then a single retry. Each attempt has its own timeout. */
 export async function withDriveRetry<T>(
   label: string,
