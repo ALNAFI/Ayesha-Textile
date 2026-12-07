@@ -8,7 +8,11 @@ import { IssuesBox } from "@/components/dashboard/IssuesBox";
 import { RecentFiles } from "@/components/dashboard/RecentFiles";
 import { RecentSearches } from "@/components/dashboard/RecentSearches";
 import { StatCards } from "@/components/dashboard/StatCards";
-import { SyncStatusBanner } from "@/components/shared/SyncStatusBanner";
+import {
+  SyncStatusBanner,
+  isSyncFailure,
+  syncFailureText,
+} from "@/components/shared/SyncStatusBanner";
 import { useFavorites } from "@/hooks/use-favorites";
 import { useRecentOpens } from "@/hooks/use-recent-opens";
 import { useSyncedData } from "@/hooks/use-synced-data";
@@ -35,9 +39,10 @@ export function DashboardView() {
   }, [data, pruneFavorites, pruneRecent]);
 
   if (!data) {
-    return status === "error" ? (
+    return isSyncFailure(status) ? (
       <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-5 py-8 text-sm text-muted">
         <p>Dashboard data could not be loaded.</p>
+        <p className="mt-1">{syncFailureText(status)}</p>
         <button
           type="button"
           onClick={() => void refresh()}

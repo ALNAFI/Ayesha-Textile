@@ -8,10 +8,13 @@
  *   Only response.ok is stored. The cache is trimmed to about 150 entries.
  *
  * ayesha-pages-<version> (PAGES_CACHE)
- *   Document navigations, network-first with a 3s timeout.
- *   An OK response that was not redirected is stored under its URL.
- *   Timeout or network failure: retry once, then the cached URL, then any
- *   cached app page ("/" first), then the offline page.
+ *   Document navigations, network-first. An OK response that was not
+ *   redirected is stored under its URL.
+ *   Request failed (no network): the saved copy of the SAME URL, else the
+ *   offline page. Never a different page.
+ *   No answer after NAV_TIMEOUT_MS (server slow, network works): the
+ *   "server is slow" page. The request keeps running and is still saved.
+ *   Nothing is retried, so a slow page is never rendered twice.
  *   Redirects, 401/403/500, and /login are never stored.
  *
  * On a new version, old caches are deleted and every open app window is
@@ -24,8 +27,7 @@ const CACHE_VERSION = "d1794833482335";
 const STATIC_CACHE = `ayesha-static-${CACHE_VERSION}`;
 const PAGES_CACHE = `ayesha-pages-${CACHE_VERSION}`;
 const STATIC_CACHE_LIMIT = 150;
-const NAV_TIMEOUT_MS = 6000;
-const NAV_RETRY_MS = 500;
+const NAV_TIMEOUT_MS = 20000;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -97,7 +99,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.mode === "navigate") {
-    event.respondWith(navigateWithRetry(request));
+    event.respondWith(navigate(event, request));
   }
 });
 
@@ -161,24 +163,26 @@ async function trimCache(cache, limit) {
   await Promise.all(keys.slice(0, keys.length - limit).map((key) => cache.delete(key)));
 }
 
-async function navigateWithRetry(request) {
-  try {
-    return await settleNavigation(request, await fetchNavigation(request));
-  } catch {
-    await delay(NAV_RETRY_MS);
-    try {
-      return await settleNavigation(request, await fetchNavigation(request));
-    } catch {
-      return cachedPage(request);
-    }
-  }
-}
+async function navigate(event, request) {
+  const network = fetch(request).then((response) =>
+    settleNavigation(request, response)
+  );
+  // Let a slow response finish and be saved even after the slow page is shown.
+  event.waitUntil(network.catch(() => undefined));
 
-async function fetchNavigation(request) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), NAV_TIMEOUT_MS);
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), NAV_TIMEOUT_MS);
+  });
+
   try {
-    return await fetch(request, { signal: controller.signal });
+    const response = await Promise.race([network, timeout]);
+    return response || slowPage();
+  } catch {
+    // The request itself failed: there is no network.
+    const cache = await caches.open(PAGES_CACHE);
+    const saved = await cache.match(request);
+    return saved || offlinePage();
   } finally {
     clearTimeout(timer);
   }
@@ -195,43 +199,40 @@ async function settleNavigation(request, response) {
     response.status !== 500;
   if (!canStore) return response;
 
-  const cache = await caches.open(PAGES_CACHE);
-  await cache.put(request, response.clone());
+  try {
+    const cache = await caches.open(PAGES_CACHE);
+    await cache.put(request, response.clone());
+  } catch {
+    // Storage full or unavailable: still show the page; it is just not saved.
+  }
   return response;
 }
 
-async function cachedPage(request) {
-  const cache = await caches.open(PAGES_CACHE);
-  const exact = await cache.match(request);
-  if (exact) return exact;
-
-  const keys = await cache.keys();
-  const home = keys.find((key) => new URL(key.url).pathname === "/");
-  if (home) {
-    const homeResponse = await cache.match(home);
-    if (homeResponse) return homeResponse;
-  }
-  for (const key of keys) {
-    if (new URL(key.url).pathname === "/login") continue;
-    const response = await cache.match(key);
-    if (response) return response;
-  }
-  return offlinePage();
-}
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function offlinePage() {
+function messagePage(title, text, status) {
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline · Ayesha Textile</title><body style="font-family:system-ui,sans-serif;padding:2rem;max-width:36rem"><h1>Ayesha Textile</h1><p>No connection. Showing saved data when available.</p><p><button type="button" onclick="location.reload()" style="font:inherit;padding:0.5rem 0.9rem">Retry</button></p></body></html>`,
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Ayesha Textile</title><body style="font-family:system-ui,sans-serif;padding:2rem;max-width:36rem"><h1>${title}</h1><p>${text}</p><p><button type="button" onclick="location.reload()" style="font:inherit;padding:0.5rem 0.9rem">Try again</button></p></body></html>`,
     {
-      status: 503,
+      status,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
       },
     }
+  );
+}
+
+function offlinePage() {
+  return messagePage(
+    "You are offline",
+    "This page has not been saved on this device yet. Connect to the internet and try again.",
+    503
+  );
+}
+
+function slowPage() {
+  return messagePage(
+    "The server is slow",
+    "Your internet works, but the server or Google Drive is taking too long to answer. Please try again in a moment.",
+    504
   );
 }

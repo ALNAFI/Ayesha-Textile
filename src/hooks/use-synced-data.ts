@@ -8,6 +8,11 @@ import {
   hydrateClientCache,
 } from "@/lib/client-cache";
 
+/**
+ * offline: the request itself failed (no network) or the browser reports offline.
+ * server:  the server answered with an error (Drive error, timeout, 5xx).
+ * A 401 is not a status: PwaClient sends the user to /login.
+ */
 export type SyncStatus =
   | "loading"
   | "syncing"
@@ -15,6 +20,7 @@ export type SyncStatus =
   | "uptodate"
   | "partial"
   | "offline"
+  | "server"
   | "error";
 
 const CACHE_VERSION = 1;
@@ -27,7 +33,8 @@ const UP_TO_DATE_MS = 2 * 1000;
 const CACHE_KEYS = ["dashboard", "customers"] as const;
 
 type CacheRecord<T> = { v: number; data: T; sig: string };
-type SyncResult = "fresh" | "partial" | "offline" | "error";
+type FetchFailure = "offline" | "server" | "auth";
+type SyncResult = "fresh" | "partial" | FetchFailure;
 
 type SyncPayload = {
   signature: string | null;
@@ -97,15 +104,38 @@ async function readRecord(key: string) {
   return asCurrent(await cacheGet<unknown>(key));
 }
 
-async function fetchSignature(): Promise<string | null> {
+function browserOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+/** A thrown request means no network; any HTTP error is the server's. */
+async function fetchOrFail(
+  url: string,
+  init: RequestInit
+): Promise<Response | FetchFailure> {
+  if (browserOffline()) return "offline";
+  let response: Response;
   try {
-    const response = await fetch("/api/drive-signature", { cache: "no-store" });
-    if (!response.ok) return null;
-    const body = (await response.json()) as { signature?: unknown };
-    if (typeof body.signature !== "string" || body.signature.length === 0) return null;
-    return body.signature;
+    response = await fetch(url, init);
   } catch {
-    return null;
+    return "offline";
+  }
+  if (response.status === 401) return "auth";
+  if (!response.ok) return "server";
+  return response;
+}
+
+async function fetchSignature(): Promise<{ signature: string } | { failure: FetchFailure }> {
+  const response = await fetchOrFail("/api/drive-signature", { cache: "no-store" });
+  if (typeof response === "string") return { failure: response };
+  try {
+    const body = (await response.json()) as { signature?: unknown };
+    if (typeof body.signature !== "string" || body.signature.length === 0) {
+      return { failure: "server" };
+    }
+    return { signature: body.signature };
+  } catch {
+    return { failure: "server" };
   }
 }
 
@@ -154,8 +184,13 @@ async function runSharedSync(
 
   const before = await Promise.all(CACHE_KEYS.map((key) => readRecord(key)));
   const startedIncomplete = isIncomplete(before);
-  const signature = knownSignature ?? (await fetchSignature());
-  if (!signature) return before.some(Boolean) ? "offline" : "error";
+  let signature = knownSignature;
+  if (!signature) {
+    const got = await fetchSignature();
+    if ("failure" in got) return got.failure;
+    signature = got.signature;
+  }
+  const sig = signature;
   if (!force && recordsMatch(signature, before)) {
     await writeLastPartialAt(null);
     return "fresh";
@@ -168,22 +203,20 @@ async function runSharedSync(
       // Another tab may have synced while we waited for the lock. Its records
       // carry the same signature, so no second signature request is needed.
       const again = await Promise.all(CACHE_KEYS.map((key) => readRecord(key)));
-      if (!force && recordsMatch(signature, again)) {
+      if (!force && recordsMatch(sig, again)) {
         await writeLastPartialAt(null);
         return "fresh";
       }
       // Another tab already stored this attempt as incomplete. Do not POST again.
       if (!force && !startedIncomplete && isIncomplete(again)) return "partial";
 
-      const response = await fetch(`/api/sync?sig=${encodeURIComponent(signature)}`, {
+      const response = await fetchOrFail(`/api/sync?sig=${encodeURIComponent(sig)}`, {
         method: "POST",
         cache: "no-store",
       });
-      if (!response.ok) throw new Error("sync failed");
+      if (typeof response === "string") return response;
       const payload = (await response.json()) as Partial<SyncPayload>;
-      if (payload.dashboard == null || payload.customers == null) {
-        throw new Error("sync payload");
-      }
+      if (payload.dashboard == null || payload.customers == null) return "server";
       const saved =
         payload.complete === false || typeof payload.signature !== "string"
           ? ""
@@ -204,18 +237,18 @@ async function runSharedSync(
       return incomplete ? "partial" : "fresh";
     });
   } catch {
-    const latest = await Promise.all(CACHE_KEYS.map((key) => readRecord(key)));
-    return latest.some(Boolean) ? "offline" : "error";
+    // A bad JSON body or a local storage failure; the network itself worked.
+    return browserOffline() ? "offline" : "server";
   }
 }
 
 async function refreshIfNeeded(): Promise<SyncResult | "uptodate"> {
   const before = await Promise.all(CACHE_KEYS.map((key) => readRecord(key)));
   const lastWasPartial = isIncomplete(before) || (await readLastPartialAt()) != null;
-  const signature = await fetchSignature();
-  if (!signature) return before.some(Boolean) ? "offline" : "error";
-  if (!lastWasPartial && recordsMatch(signature, before)) return "uptodate";
-  return startSync(true, signature);
+  const got = await fetchSignature();
+  if ("failure" in got) return got.failure;
+  if (!lastWasPartial && recordsMatch(got.signature, before)) return "uptodate";
+  return startSync(true, got.signature);
 }
 
 /** Settings full resync: hard-reset server caches, then always POST /api/sync. */
@@ -281,8 +314,11 @@ export function useSyncedData<T>(key: string, path: string) {
     const cached = asCurrent<T>(await cacheGet<unknown>(key));
     if (!mounted.current) return;
     if (cached) setData(cached.data);
-    if (result === "offline" || result === "error") {
-      setStatus(cached ? "offline" : "error");
+    // PwaClient is already sending the user to /login.
+    if (result === "auth") return;
+    // Kept even without cached data, so the error screen can say why.
+    if (result === "offline" || result === "server") {
+      setStatus(result);
       return;
     }
     if (!cached) {

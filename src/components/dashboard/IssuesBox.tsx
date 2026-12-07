@@ -51,9 +51,18 @@ function buildIssues(
   if (syncStatus === "offline") {
     issues.push({
       id: "sync-offline",
-      title: "Showing saved data",
+      title: "You are offline",
       detail:
-        "The latest Drive signature could not be checked. Balances on screen may be from the last successful sync.",
+        "Balances on screen are from the last successful sync. They update when you are back online.",
+    });
+  }
+
+  if (syncStatus === "server") {
+    issues.push({
+      id: "sync-server",
+      title: "Server or Google Drive is slow",
+      detail:
+        "Your internet works, but the latest data could not be loaded. Balances on screen are from the last successful sync. Try Refresh in a minute.",
     });
   }
 

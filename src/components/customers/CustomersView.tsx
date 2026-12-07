@@ -10,7 +10,11 @@ import {
 } from "lucide-react";
 import { CustomersDesktopTable } from "@/components/customers/CustomersDesktopTable";
 import { CustomersMobileCards } from "@/components/customers/CustomersMobileCards";
-import { SyncStatusBanner } from "@/components/shared/SyncStatusBanner";
+import {
+  SyncStatusBanner,
+  isSyncFailure,
+  syncFailureText,
+} from "@/components/shared/SyncStatusBanner";
 import { RubberSegment } from "@/components/ui/rubber-segment";
 import { useFavorites } from "@/hooks/use-favorites";
 import { useSyncedData } from "@/hooks/use-synced-data";
@@ -74,9 +78,10 @@ export function CustomersView() {
   }, [searched, statusFilter, sort]);
 
   if (!data) {
-    return status === "error" ? (
+    return isSyncFailure(status) ? (
       <div className="rounded-[var(--radius-lg)] border border-border bg-surface px-5 py-8 text-sm text-muted">
         <p>Customer data could not be loaded.</p>
+        <p className="mt-1">{syncFailureText(status)}</p>
         <button
           type="button"
           onClick={() => void refresh()}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Star } from "lucide-react";
 import { useFavorites } from "@/hooks/use-favorites";
 import { useSyncedData } from "@/hooks/use-synced-data";
+import { isSyncFailure, syncFailureText } from "@/components/shared/SyncStatusBanner";
 import { formatBDT } from "@/lib/dashboard/format";
 import type { CustomerListSnapshot } from "@/lib/customers/types";
 import { cn } from "@/lib/utils";
@@ -67,8 +68,8 @@ export function FavoritesView() {
   );
 
   const catalogMessage =
-    status === "error"
-      ? "Favorite details could not be loaded."
+    isSyncFailure(status) && !data
+      ? `Favorite details could not be loaded. ${syncFailureText(status)}`
       : data && !data.available
         ? data.message
         : null;
