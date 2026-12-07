@@ -1,4 +1,4 @@
-import { formatBDT } from "@/lib/dashboard/format";
+import { BUSINESS_TIME_ZONE, formatBDT } from "@/lib/dashboard/format";
 import type { CustomerDetailSnapshot } from "@/lib/customers/detail-types";
 import { siteConfig } from "@/config/site";
 
@@ -16,6 +16,7 @@ export function CustomerStatement({ detail }: CustomerStatementProps) {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: BUSINESS_TIME_ZONE,
   }).format(new Date());
 
   return (

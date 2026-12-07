@@ -41,6 +41,7 @@ import {
 } from "@/lib/customers/detail-cache";
 import type { CustomerDetailSnapshot } from "@/lib/customers/detail-types";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/hooks/use-hydrated";
 
 type LoadProblem = "offline" | "server" | null;
 
@@ -50,9 +51,11 @@ type LoadProblem = "offline" | "server" | null;
  * background and updates the screen only when something changed.
  */
 export function CustomerDetailView({ fileId }: { fileId: string }) {
-  const [data, setData] = useState<CustomerDetailSnapshot | null>(() =>
-    peekCustomerDetail(fileId)
-  );
+  // Saved copy is read only after hydration so the first client render matches
+  // the server (skeleton); client-side navigations get it on the first render.
+  const hydrated = useHydrated();
+  const [loaded, setData] = useState<CustomerDetailSnapshot | null>(null);
+  const data = loaded ?? (hydrated ? peekCustomerDetail(fileId) : null);
   const [checking, setChecking] = useState(true);
   const [problem, setProblem] = useState<LoadProblem>(null);
 

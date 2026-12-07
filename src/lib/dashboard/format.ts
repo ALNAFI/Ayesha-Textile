@@ -8,6 +8,9 @@ export function formatBDT(amount: number): string {
   return `${isNegative ? "-" : ""}৳${formatted}`;
 }
 
+/** Fixed zone so server (UTC) and browser render the same text. */
+export const BUSINESS_TIME_ZONE = "Asia/Dhaka";
+
 export function formatRefreshTime(iso: string | null | undefined): string {
   if (!iso) return "Never";
   const date = new Date(iso);
@@ -18,6 +21,7 @@ export function formatRefreshTime(iso: string | null | undefined): string {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: BUSINESS_TIME_ZONE,
   }).format(date);
 }
 

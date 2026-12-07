@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FileSpreadsheet, Users, Wallet } from "lucide-react";
 import type { CustomerListSnapshot } from "@/lib/customers/types";
+import { BUSINESS_TIME_ZONE } from "@/lib/dashboard/format";
 import type { DashboardStats } from "@/lib/dashboard/types";
 import { cn } from "@/lib/utils";
 
@@ -28,7 +29,11 @@ function formatHourMinute(iso: string | null): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: BUSINESS_TIME_ZONE,
+  });
 }
 
 const SEGMENTS = [

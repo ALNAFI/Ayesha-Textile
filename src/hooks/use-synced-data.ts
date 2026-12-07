@@ -7,6 +7,7 @@ import {
   cacheSet,
   hydrateClientCache,
 } from "@/lib/client-cache";
+import { useHydrated } from "@/hooks/use-hydrated";
 
 /**
  * offline: the request itself failed (no network) or the browser reports offline.
@@ -297,13 +298,16 @@ export function warmSyncedCache(): void {
 }
 
 export function useSyncedData<T>(key: string) {
-  const seeded = asCurrent<T>(cachePeek<unknown>(key));
-  const [data, setData] = useState<T | null>(seeded?.data ?? null);
-  const [status, setStatus] = useState<SyncStatus>(() => {
-    if (!seeded) return "loading";
-    if (seeded.sig === "") return "partial";
-    return "fresh";
-  });
+  // Browser cache is read only after hydration, so the first client render
+  // matches the server's (skeleton). Client-side navigations skip hydration
+  // and show cached data on their first render.
+  const hydrated = useHydrated();
+  const seeded = hydrated ? asCurrent<T>(cachePeek<unknown>(key)) : null;
+  const [loadedData, setData] = useState<T | null>(null);
+  const [loadedStatus, setStatus] = useState<SyncStatus | null>(null);
+  const data = loadedData ?? seeded?.data ?? null;
+  const status: SyncStatus =
+    loadedStatus ?? (!seeded ? "loading" : seeded.sig === "" ? "partial" : "fresh");
   const [refreshBusy, setRefreshBusy] = useState(refreshLocked);
   const mounted = useRef(true);
 
