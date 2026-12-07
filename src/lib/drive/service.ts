@@ -19,25 +19,6 @@ import {
 import { excelFolderSignature } from "@/lib/drive/signature";
 import { addTiming } from "@/lib/server-timing";
 
-export interface DriveConfigStatus {
-  isConfigured: boolean;
-  hasFolderId: boolean;
-  hasServiceAccount: boolean;
-  folderIdMasked: string;
-  rawFolderIdMasked: string;
-  clientEmailMasked: string;
-  scope: string;
-  mode: "real_drive" | "error" | "not_configured";
-  lastSyncedAt: string | null;
-  fileCount: number;
-  dueCount: number;
-  otherCount: number;
-  message: string;
-  keyStatus: "valid_pem" | "invalid_key_id" | "missing" | "invalid_format";
-  keyStatusMessage: string;
-  error?: string | null;
-}
-
 export type DriveWorkspaceMeta = {
   id: string;
   name: string;
@@ -647,60 +628,6 @@ export async function downloadDriveExcelInFolder(fileId: string): Promise<{
   if (!meta) return null;
   const buffer = await readDriveExcelBuffer(fileId, meta.modifiedTime);
   return { buffer, ...meta };
-}
-
-export function getDriveStatus(): DriveConfigStatus {
-  const { clientEmail, privateKey, folderId, keyValidation } =
-    getServiceAccountCredentials();
-  const configured = Boolean(
-    clientEmail && privateKey && folderId && keyValidation.status === "valid_pem"
-  );
-
-  const folderIdMasked = folderId ? maskString(folderId, 4, 4) : "Not configured";
-  const clientEmailMasked = clientEmail ? maskEmail(clientEmail) : "Not configured";
-
-  const files = memoryCache?.files || [];
-  const dueCount = files.filter((f) => f.isDueFile).length;
-  const otherCount = files.length - dueCount;
-
-  let mode: "real_drive" | "error" | "not_configured" = "not_configured";
-  if (configured && !memoryCache?.error) {
-    mode = "real_drive";
-  } else if (memoryCache?.error || keyValidation.status !== "valid_pem") {
-    mode = "error";
-  }
-
-  let message = "Operating with real Google Drive API synchronization.";
-  if (keyValidation.status !== "valid_pem") {
-    message = keyValidation.message;
-  } else if (!folderId) {
-    message = "GOOGLE_DRIVE_FOLDER_ID is missing.";
-  } else if (!clientEmail) {
-    message = "GOOGLE_CLIENT_EMAIL is missing.";
-  } else if (memoryCache?.error) {
-    message = memoryCache.error;
-  }
-
-  return {
-    isConfigured: configured,
-    hasFolderId: Boolean(folderId),
-    hasServiceAccount: Boolean(clientEmail && keyValidation.status === "valid_pem"),
-    folderIdMasked,
-    rawFolderIdMasked: folderIdMasked,
-    clientEmailMasked,
-    scope: "https://www.googleapis.com/auth/drive.readonly",
-    mode,
-    lastSyncedAt: memoryCache?.syncedAt || null,
-    fileCount: files.length,
-    dueCount,
-    otherCount,
-    message,
-    keyStatus: keyValidation.status,
-    keyStatusMessage: keyValidation.message,
-    error:
-      memoryCache?.error ||
-      (keyValidation.status !== "valid_pem" ? keyValidation.message : null),
-  };
 }
 
 /** Drops the short-lived bundle only. Parsed workbooks stay until a hard reset. */

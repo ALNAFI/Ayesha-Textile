@@ -19,10 +19,7 @@ function customerInitials(name: string) {
 
 export function FavoritesView() {
   const { favorites, ready, removeFavorite, pruneMissing } = useFavorites();
-  const { data, status } = useSyncedData<CustomerListSnapshot>(
-    "customers",
-    "/api/customers"
-  );
+  const { data, status } = useSyncedData<CustomerListSnapshot>("customers");
 
   const catalogById = useMemo(() => {
     const map = new Map<

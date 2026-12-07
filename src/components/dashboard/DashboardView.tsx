@@ -21,10 +21,7 @@ import type { DashboardSnapshot } from "@/lib/dashboard/types";
 import { cn } from "@/lib/utils";
 
 export function DashboardView() {
-  const { data, status, refresh, refreshBusy } = useSyncedData<DashboardSnapshot>(
-    "dashboard",
-    "/api/dashboard"
-  );
+  const { data, status, refresh, refreshBusy } = useSyncedData<DashboardSnapshot>("dashboard");
   const syncing = status === "syncing" || status === "loading";
   const { favorites, ready: favoritesReady, pruneMissing: pruneFavorites } =
     useFavorites();

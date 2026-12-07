@@ -7,7 +7,6 @@ import {
   uploadEdited,
 } from "@/lib/drive/write";
 import { invalidateDriveCache } from "@/lib/drive/service";
-import { invalidateDriveMetaCache } from "@/lib/drive/list";
 import { clearFolderListCache } from "@/lib/drive/folder-list";
 import { invalidateCustomerDetail } from "@/lib/customers/detail";
 import { invalidateFilePreview } from "@/lib/files/preview";
@@ -125,7 +124,6 @@ async function mutateFile(
   });
 
   invalidateDriveCache();
-  invalidateDriveMetaCache();
   clearFolderListCache();
   invalidateCustomerDetail(id);
   invalidateFilePreview(id);

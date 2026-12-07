@@ -37,10 +37,7 @@ const STATUS_FILTERS: Array<{
 ];
 
 export function CustomersView() {
-  const { data, status, refresh, refreshBusy } = useSyncedData<CustomerListSnapshot>(
-    "customers",
-    "/api/customers"
-  );
+  const { data, status, refresh, refreshBusy } = useSyncedData<CustomerListSnapshot>("customers");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<CustomerStatusFilter>("all");
   const [sort, setSort] = useState<CustomerSort>("name-asc");

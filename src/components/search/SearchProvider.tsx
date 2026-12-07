@@ -31,10 +31,7 @@ export function useSearch() {
 
 export function SearchProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const { data, status } = useSyncedData<DashboardSnapshot>(
-    "dashboard",
-    "/api/dashboard"
-  );
+  const { data, status } = useSyncedData<DashboardSnapshot>("dashboard");
   const loading = status === "loading" && data == null;
 
   useEffect(() => {

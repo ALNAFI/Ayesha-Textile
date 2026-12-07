@@ -288,8 +288,7 @@ export function warmSyncedCache(): void {
   void hydrateClientCache().then(() => startSync(false));
 }
 
-export function useSyncedData<T>(key: string, path: string) {
-  void path;
+export function useSyncedData<T>(key: string) {
   const seeded = asCurrent<T>(cachePeek<unknown>(key));
   const [data, setData] = useState<T | null>(seeded?.data ?? null);
   const [status, setStatus] = useState<SyncStatus>(() => {

@@ -3,10 +3,7 @@ import "server-only";
 import { classifyByFilename } from "@/lib/dashboard/classify";
 import type { FileListItem, FileListSnapshot } from "@/lib/files/types";
 import { isDriveConfigured } from "@/lib/drive/service";
-import {
-  invalidateDriveMetaCache,
-  listDriveExcelMetadata,
-} from "@/lib/drive/list";
+import { listDriveExcelMetadata } from "@/lib/drive/list";
 
 const OUTDATED_MS = 90 * 24 * 60 * 60 * 1000;
 
@@ -18,10 +15,6 @@ function isOutdated(modifiedAt: number, now = Date.now()): boolean {
 export async function getFilesListSnapshot(
   forceRefresh = false
 ): Promise<FileListSnapshot> {
-  if (forceRefresh) {
-    invalidateDriveMetaCache();
-  }
-
   if (!isDriveConfigured()) {
     return {
       available: false,
