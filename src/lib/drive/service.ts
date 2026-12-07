@@ -453,10 +453,17 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
       }
 
       try {
-        const downloadStarted = performance.now();
-        const buffer = await downloadDriveMedia(drive, file.id);
-        downloadMs += performance.now() - downloadStarted;
-        rememberRaw(file.id, file.modifiedTime ?? null, buffer);
+        // Reuse bytes a customer page already downloaded at this modifiedTime.
+        const raw = rawById.get(file.id);
+        let buffer: Buffer;
+        if (raw && modifiedTime && raw.modifiedTime === modifiedTime) {
+          buffer = raw.buffer;
+        } else {
+          const downloadStarted = performance.now();
+          buffer = await downloadDriveMedia(drive, file.id);
+          downloadMs += performance.now() - downloadStarted;
+          rememberRaw(file.id, file.modifiedTime ?? null, buffer);
+        }
 
         const sizeStr = formatFileSize(Number(file.size) || buffer.byteLength);
         const lastModified = formatIsoToDisplay(file.modifiedTime);
