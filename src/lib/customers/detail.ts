@@ -5,19 +5,18 @@ import { classifyByFilename } from "@/lib/dashboard/classify";
 import type { CustomerDetailSnapshot } from "@/lib/customers/detail-types";
 import { statusFromBalance } from "@/lib/customers/status";
 import {
-  downloadDriveExcelInFolder,
   formatFileSize,
+  getDriveExcelMeta,
   formatIsoToDisplay,
   isDriveConfigured,
+  readDriveExcelBuffer,
 } from "@/lib/drive/service";
 import { extractWorkbookPreview, parseExcelBuffer } from "@/lib/excel/parser";
 import { addTiming } from "@/lib/server-timing";
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
 const OUTDATED_MS = 90 * 24 * 60 * 60 * 1000;
 
 type CacheEntry = {
-  cachedAt: number;
   modifiedTime: string | null;
   snapshot: CustomerDetailSnapshot;
 };
@@ -77,25 +76,19 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
     );
   }
 
-  const cached = detailCache.get(fileId);
-  if (!forceRefresh && cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
-    addTiming("detail", 0, "cached");
-    return cached.snapshot;
-  }
-
-  let downloaded: Awaited<ReturnType<typeof downloadDriveExcelInFolder>>;
-  const downloadStarted = performance.now();
+  // One cheap metadata call every time, so a changed file is never served from cache.
+  let meta: Awaited<ReturnType<typeof getDriveExcelMeta>>;
+  const metaStarted = performance.now();
   try {
-    downloaded = await downloadDriveExcelInFolder(fileId);
+    meta = await getDriveExcelMeta(fileId);
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "The customer workbook could not be read.";
     return emptySnapshot(fileId, "error", message);
   }
+  addTiming("drive-meta", performance.now() - metaStarted);
 
-  addTiming("drive-download", performance.now() - downloadStarted, "meta + media");
-
-  if (!downloaded) {
+  if (!meta) {
     return emptySnapshot(
       fileId,
       "missing",
@@ -103,13 +96,29 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
     );
   }
 
-  const classification = classifyByFilename(downloaded.name);
+  const cached = detailCache.get(fileId);
+  if (!forceRefresh && cached && meta.modifiedTime && cached.modifiedTime === meta.modifiedTime) {
+    addTiming("detail", 0, "unchanged");
+    return cached.snapshot;
+  }
+
+  const classification = classifyByFilename(meta.name);
   if (classification.kind !== "customer") {
     return emptySnapshot(
       fileId,
       "missing",
       "This workbook is not a customer file. Customer files use the filename pattern Name - Location."
     );
+  }
+
+  let downloaded: typeof meta & { buffer: Buffer };
+  try {
+    const buffer = await readDriveExcelBuffer(fileId, meta.modifiedTime, forceRefresh);
+    downloaded = { ...meta, buffer };
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "The customer workbook could not be read.";
+    return emptySnapshot(fileId, "error", message);
   }
 
   const lastModified = formatIsoToDisplay(downloaded.modifiedTime);
@@ -208,7 +217,6 @@ export const getCustomerDetail = cache(async function getCustomerDetail(
   }
 
   detailCache.set(fileId, {
-    cachedAt: Date.now(),
     modifiedTime: downloaded.modifiedTime,
     snapshot,
   });

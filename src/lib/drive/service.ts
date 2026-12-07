@@ -71,6 +71,21 @@ type ParsedEntry = {
 let memoryCache: CacheState | null = null;
 /** Parsed workbook by Drive file id. Survives forceRefresh. */
 const parsedById = new Map<string, ParsedEntry>();
+/**
+ * Raw workbook bytes by Drive file id, from sync or detail downloads, so a
+ * customer page can reuse a file sync already fetched at the same modifiedTime.
+ * shortcut: per-file size cap only, no total cap; add an LRU if the folder grows large.
+ */
+const rawById = new Map<string, { modifiedTime: string; buffer: Buffer }>();
+const RAW_MAX_BYTES = 2 * 1024 * 1024;
+
+function rememberRaw(id: string, modifiedTime: string | null, buffer: Buffer) {
+  if (!modifiedTime || buffer.byteLength > RAW_MAX_BYTES) {
+    rawById.delete(id);
+    return;
+  }
+  rawById.set(id, { modifiedTime, buffer });
+}
 let workspaceInflight: Promise<DriveWorkspace> | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const DOWNLOAD_CONCURRENCY = 8;
@@ -408,7 +423,8 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
     if (excelFiles.length === 0) {
       const infoMsg = `No .xlsx or .xls Excel files were found inside Google Drive folder "${maskString(folderId, 4, 4)}".`;
       console.log(`[DriveService] ${infoMsg}`);
-      for (const id of parsedById.keys()) parsedById.delete(id);
+      parsedById.clear();
+      rawById.clear();
       return rememberWorkspace(
         {
           ok: true,
@@ -433,6 +449,9 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
     for (const id of parsedById.keys()) {
       if (!liveIds.has(id)) parsedById.delete(id);
     }
+    for (const id of rawById.keys()) {
+      if (!liveIds.has(id)) rawById.delete(id);
+    }
 
     const parsedFiles: DriveExcelFile[] = [];
     const failedFiles: string[] = [];
@@ -456,6 +475,7 @@ async function readDriveWorkspace(forceRefresh: boolean): Promise<DriveWorkspace
         const downloadStarted = performance.now();
         const buffer = await downloadDriveMedia(drive, file.id);
         downloadMs += performance.now() - downloadStarted;
+        rememberRaw(file.id, file.modifiedTime ?? null, buffer);
 
         const sizeStr = formatFileSize(Number(file.size) || buffer.byteLength);
         const lastModified = formatIsoToDisplay(file.modifiedTime);
@@ -564,12 +584,14 @@ export async function getDriveFileById(fileId: string): Promise<DriveExcelFile |
   return matched || null;
 }
 
-export async function downloadDriveExcelInFolder(fileId: string): Promise<{
-  buffer: Buffer;
+export type DriveExcelMeta = {
   name: string;
   modifiedTime: string | null;
   size: number;
-} | null> {
+};
+
+/** Metadata for an Excel file directly inside the configured folder; null when it is not one. */
+export async function getDriveExcelMeta(fileId: string): Promise<DriveExcelMeta | null> {
   if (!isDriveConfigured()) return null;
 
   const { folderId } = getServiceAccountCredentials();
@@ -589,22 +611,42 @@ export async function downloadDriveExcelInFolder(fileId: string): Promise<{
     return null;
   }
 
-  const fileMedia = await withDriveRetry("files.get media", () =>
-    drive.files.get(
-      { fileId, alt: "media", supportsAllDrives: true },
-      {
-        responseType: "arraybuffer",
-        signal: AbortSignal.timeout(DRIVE_REQUEST_TIMEOUT_MS),
-      }
-    )
-  );
-
   return {
-    buffer: Buffer.from(fileMedia.data as ArrayBuffer),
     name,
     modifiedTime: meta.data.modifiedTime || null,
     size: Number(meta.data.size) || 0,
   };
+}
+
+/** File bytes: reused when sync (or an earlier read) already holds this modifiedTime. */
+export async function readDriveExcelBuffer(
+  fileId: string,
+  modifiedTime: string | null,
+  forceDownload = false
+): Promise<Buffer> {
+  const raw = rawById.get(fileId);
+  if (!forceDownload && raw && modifiedTime && raw.modifiedTime === modifiedTime) {
+    addTiming("drive-download", 0, "reused");
+    return raw.buffer;
+  }
+
+  const started = performance.now();
+  const buffer = await downloadDriveMedia(createDriveClientFromEnv(), fileId);
+  addTiming("drive-download", performance.now() - started, "downloaded");
+  rememberRaw(fileId, modifiedTime, buffer);
+  return buffer;
+}
+
+export async function downloadDriveExcelInFolder(fileId: string): Promise<{
+  buffer: Buffer;
+  name: string;
+  modifiedTime: string | null;
+  size: number;
+} | null> {
+  const meta = await getDriveExcelMeta(fileId);
+  if (!meta) return null;
+  const buffer = await readDriveExcelBuffer(fileId, meta.modifiedTime);
+  return { buffer, ...meta };
 }
 
 export function getDriveStatus(): DriveConfigStatus {
@@ -669,6 +711,7 @@ export function invalidateDriveCache() {
 /** Clears parsed workbooks and listings. Settings refresh is the only caller. */
 export function resetDriveParsedCache() {
   parsedById.clear();
+  rawById.clear();
   memoryCache = null;
   clearFolderListCache();
 }
