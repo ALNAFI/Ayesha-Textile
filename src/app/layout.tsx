@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Noto_Sans_Bengali } from "next/font/google";
 import { PwaClient } from "@/components/pwa/PwaClient";
 import { ThemeProvider } from "@/components/shared/ThemeProvider";
@@ -21,6 +21,12 @@ const notoBengali = Noto_Sans_Bengali({
   display: "swap",
   weight: ["400", "500", "600", "700"],
 });
+
+// Pinch-zoom stays allowed (no maximum-scale / user-scalable) for accessibility.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   title: {

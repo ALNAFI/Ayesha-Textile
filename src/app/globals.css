@@ -92,6 +92,20 @@ body {
   overflow-x: clip;
 }
 
+/*
+ * iOS Safari zooms in on any focused field whose text is smaller than 16px,
+ * and stays zoomed. Phones and touch screens get 16px fields; desktop keeps
+ * its smaller text. Unlayered, so it wins over Tailwind's text-* utilities.
+ */
+@media (max-width: 47.99rem), (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  select,
+  textarea,
+  [contenteditable]:not([contenteditable="false"]) {
+    font-size: 16px;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
